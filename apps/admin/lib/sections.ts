@@ -21,6 +21,7 @@ import {
   Sparkles,
   Rocket,
   FolderGit2,
+  Receipt,
 } from "lucide-react";
 
 /**
@@ -72,6 +73,7 @@ export const ADMIN_SECTIONS: AdminSection[] = [
   { title: "Domains", slug: "domains", icon: Globe, migrated: true, description: "Registrations and transfers", group: "Services" },
   { title: "Cluster Monitor", slug: "cluster-monitor", icon: Activity, migrated: false, description: "Internal cluster health", group: "Services" },
 
+  { title: "Billing & Payments", slug: "billing", icon: Receipt, migrated: true, description: "Payments, receipts, customer balances, unpaid usage", group: "Commerce" },
   { title: "Pricing", slug: "pricing", icon: BadgeDollarSign, migrated: true, description: "Price book — the one place a price is set", group: "Commerce" },
   { title: "Coupons & Discounts", slug: "coupons", icon: TicketPercent, migrated: true, description: "Credit grants · rate discounts", group: "Commerce" },
 ];
