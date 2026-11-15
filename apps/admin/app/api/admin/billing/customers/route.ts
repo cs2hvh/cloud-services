@@ -57,7 +57,9 @@ export async function GET() {
     const supabase = await createServiceClient();
     const billing = billingSchema(supabase);
 
-    const [ledger, wallets, subs, people] = await Promise.all([
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const inference = (supabase as any).schema("inference");
+    const [ledger, wallets, subs, people, orgsRes, keysRes] = await Promise.all([
       readAll<Row>((from, to) =>
         billing
           .from("transactions")
@@ -70,7 +72,35 @@ export async function GET() {
       billing.from("user_credits").select("user_id, credit_balance, stripe_customer_id"),
       billing.from("recurring_topups").select("user_id, status"),
       userDirectory(supabase),
+      inference.from("orgs").select("id, owner_user_id, billing_user_id, hard_cap_cents"),
+      inference.from("api_keys").select("org_id").is("revoked_at", null),
     ]);
+
+    // AI API access, per person: the orgs they own or pay for, how many keys
+    // still authenticate, and whether we have blocked them (org cap of 0).
+    // Null when unreadable - unknown, never "no access".
+    const aiByUser = new Map<string, { orgs: number; liveKeys: number; blockedOrgs: number }>();
+    const aiReadable = !orgsRes.error && !keysRes.error;
+    if (aiReadable) {
+      const liveByOrg = new Map<string, number>();
+      for (const k of (keysRes.data ?? []) as { org_id: string }[]) {
+        liveByOrg.set(k.org_id, (liveByOrg.get(k.org_id) ?? 0) + 1);
+      }
+      for (const o of (orgsRes.data ?? []) as {
+        id: string;
+        owner_user_id: string | null;
+        billing_user_id: string | null;
+        hard_cap_cents: number | string | null;
+      }[]) {
+        for (const uid of new Set([o.owner_user_id, o.billing_user_id].filter(Boolean) as string[])) {
+          const a = aiByUser.get(uid) ?? { orgs: 0, liveKeys: 0, blockedOrgs: 0 };
+          a.orgs += 1;
+          a.liveKeys += liveByOrg.get(o.id) ?? 0;
+          if (o.hard_cap_cents !== null && Number(o.hard_cap_cents) === 0) a.blockedOrgs += 1;
+          aiByUser.set(uid, a);
+        }
+      }
+    }
     if (ledger.error) {
       return NextResponse.json({ error: `Ledger unreadable: ${ledger.error}` }, { status: 502 });
     }
@@ -126,7 +156,11 @@ export async function GET() {
       if (s.status === "active") activeSubs.set(s.user_id, (activeSubs.get(s.user_id) ?? 0) + 1);
     }
 
-    const ids = new Set<string>([...acc.keys(), ...walletBy.keys()]);
+    // Everyone with a wallet, any billing history, OR an AI account. An
+    // account with live keys and no billing yet is exactly the one that can
+    // run up a bill with nothing behind it - leaving it off this list would
+    // make it impossible to block from here.
+    const ids = new Set<string>([...acc.keys(), ...walletBy.keys(), ...aiByUser.keys()]);
     const rows = [...ids].map((id) => {
       const a = acc.get(id) ?? blank();
       const w = walletBy.get(id);
@@ -148,6 +182,19 @@ export async function GET() {
         unpaidUsd: round2(a.unpaidUsd),
         refundedUsd: round2(a.refundedUsd),
         activeSubscriptions: activeSubs.get(id) ?? 0,
+        ai: aiReadable
+          ? (() => {
+              const a = aiByUser.get(id);
+              if (!a) return { hasAccount: false, liveKeys: 0, blocked: false };
+              return {
+                hasAccount: true,
+                liveKeys: a.liveKeys,
+                // Blocked only if EVERY org is capped at 0; one open org
+                // means the person can still spend.
+                blocked: a.blockedOrgs === a.orgs,
+              };
+            })()
+          : null,
         lastPaymentAt: a.lastPaymentAt,
         lastActivityAt: a.lastActivityAt,
       };

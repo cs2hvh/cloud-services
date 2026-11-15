@@ -5,8 +5,10 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ExternalLink, RefreshCw, Search } from "lucide-react";
+import { Ban, ExternalLink, KeyRound, RefreshCw, Search, ShieldCheck } from "lucide-react";
+import { toast } from "sonner";
 import api from "@/lib/axios/axios";
+import { useConfirm } from "@/components/ui/confirm";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -36,6 +38,8 @@ type Customer = {
   activeSubscriptions: number;
   lastPaymentAt: string | null;
   lastActivityAt: string | null;
+  /** Null when the AI account state could not be read. */
+  ai: { hasAccount: boolean; liveKeys: number; blocked: boolean } | null;
 };
 
 export function BillingCustomersView() {
@@ -45,6 +49,53 @@ export function BillingCustomersView() {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [view, setView] = useState("all");
+  const [busy, setBusy] = useState<string | null>(null);
+  const confirm = useConfirm();
+
+  const act = async (r: Customer, action: "block" | "unblock" | "revoke_keys") => {
+    const who = r.email ?? r.userId;
+    const copy = {
+      block: {
+        title: `Block AI access for ${who}?`,
+        description:
+          "Sets their AI account's spending cap to $0, so every API request is refused. Their keys, balance and history are kept, and you can unblock at any time. Takes effect within about a minute.",
+        confirmText: "Block",
+      },
+      unblock: {
+        title: `Unblock AI access for ${who}?`,
+        description:
+          "Removes the $0 cap we set. Any cap they set themselves is left alone. With balance checks off, an empty wallet can spend again once unblocked.",
+        confirmText: "Unblock",
+      },
+      revoke_keys: {
+        title: `Revoke all ${r.ai?.liveKeys ?? ""} API keys for ${who}?`,
+        description:
+          "Every key stops working within about a minute and cannot be restored — they would have to create new ones. To stop new keys being used as well, block the account too.",
+        confirmText: "Revoke keys",
+      },
+    }[action];
+    if (!(await confirm({ ...copy, danger: action !== "unblock" }))) return;
+    setBusy(r.userId);
+    try {
+      const res = await api.post<{ changed: number }>(
+        `/admin/billing/customers/${r.userId}/ai-access`,
+        { action },
+      );
+      toast.success(
+        action === "revoke_keys"
+          ? `${res.data.changed} key(s) revoked for ${who}`
+          : action === "block"
+            ? `AI access blocked for ${who}`
+            : `AI access unblocked for ${who}`,
+      );
+      await load();
+    } catch (e) {
+      const msg = (e as { response?: { data?: { error?: string } } })?.response?.data?.error;
+      toast.error(msg || "That did not work");
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -71,6 +122,7 @@ export function BillingCustomersView() {
       if (view === "owing" && r.unpaidUsd <= 0) return false;
       if (view === "paying" && r.paidUsd <= 0) return false;
       if (view === "free" && !(r.paidUsd <= 0 && (r.freeCreditUsd > 0 || r.testCreditUsd > 0))) return false;
+      if (view === "exposed" && !(r.ai && !r.ai.blocked && r.ai.liveKeys > 0 && (r.balanceUsd ?? 0) <= 0)) return false;
       if (s && !`${r.email ?? ""} ${r.name ?? ""} ${r.userId}`.toLowerCase().includes(s)) return false;
       return true;
     });
@@ -125,6 +177,7 @@ export function BillingCustomersView() {
             <SelectItem value="owing">Owe money</SelectItem>
             <SelectItem value="paying">Have paid cash</SelectItem>
             <SelectItem value="free">Only free / test credit</SelectItem>
+            <SelectItem value="exposed">Live AI keys, no money</SelectItem>
           </SelectContent>
         </Select>
         <span className="text-[12px] text-muted-foreground">
@@ -145,12 +198,13 @@ export function BillingCustomersView() {
               <th className="px-3 py-2 text-right font-medium">Balance</th>
               <th className="px-3 py-2 font-medium">Last payment</th>
               <th className="px-3 py-2 font-medium">Stripe</th>
+              <th className="px-3 py-2 font-medium" title="AI API access: live keys, and whether we have blocked the account">AI access</th>
             </tr>
           </thead>
           <tbody>
             {!loading && shown.length === 0 && (
               <tr>
-                <td colSpan={9} className="py-10 text-center text-muted-foreground">
+                <td colSpan={10} className="py-10 text-center text-muted-foreground">
                   No customers match.
                 </td>
               </tr>
@@ -223,14 +277,83 @@ export function BillingCustomersView() {
                     <span className="text-muted-foreground/50">—</span>
                   )}
                 </td>
+                <td className="px-3 py-2">
+                  <AiAccess r={r} busy={busy === r.userId} onAct={act} />
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+      <p className="mt-2 text-[11.5px] text-muted-foreground">
+        AI access changes take effect within about a minute — the AI gateway caches each key for 60 seconds.
+      </p>
       {truncated && (
         <p className="mt-2 text-[11.5px] text-amber-300">The ledger exceeded the read limit; figures are a floor.</p>
       )}
+    </div>
+  );
+}
+
+function AiAccess({
+  r,
+  busy,
+  onAct,
+}: {
+  r: Customer;
+  busy: boolean;
+  onAct: (r: Customer, action: "block" | "unblock" | "revoke_keys") => void;
+}) {
+  if (r.ai === null) return <span className="text-[11px] text-muted-foreground" title="Could not read AI account state">?</span>;
+  if (!r.ai.hasAccount) return <span className="text-muted-foreground/50">—</span>;
+  // Live keys on an empty wallet is the exposure: with balance checks off,
+  // those keys can keep spending with nothing behind them.
+  const exposed = !r.ai.blocked && r.ai.liveKeys > 0 && (r.balanceUsd ?? 0) <= 0;
+  return (
+    <div className="flex min-w-[170px] flex-col gap-1">
+      <div className="flex items-center gap-1.5 text-[11.5px]">
+        {r.ai.blocked ? (
+          <span className="inline-flex items-center gap-1 rounded border border-red-500/50 bg-red-500/10 px-1.5 py-0.5 text-red-300">
+            <Ban className="h-3 w-3" /> blocked
+          </span>
+        ) : (
+          <span className={exposed ? "text-amber-300" : "text-muted-foreground"}>
+            {r.ai.liveKeys} live key{r.ai.liveKeys === 1 ? "" : "s"}
+            {exposed && " · no money"}
+          </span>
+        )}
+      </div>
+      <div className="flex gap-1">
+        {r.ai.blocked ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onAct(r, "unblock")}
+            className="inline-flex items-center gap-1 rounded border border-white/[0.15] px-1.5 py-0.5 text-[10.5px] hover:bg-white/[0.05] disabled:opacity-50"
+          >
+            <ShieldCheck className="h-3 w-3" /> Unblock
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onAct(r, "block")}
+            className="inline-flex items-center gap-1 rounded border border-red-500/40 px-1.5 py-0.5 text-[10.5px] text-red-300 hover:bg-red-500/10 disabled:opacity-50"
+          >
+            <Ban className="h-3 w-3" /> Block
+          </button>
+        )}
+        {r.ai.liveKeys > 0 && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onAct(r, "revoke_keys")}
+            className="inline-flex items-center gap-1 rounded border border-white/[0.15] px-1.5 py-0.5 text-[10.5px] hover:bg-white/[0.05] disabled:opacity-50"
+          >
+            <KeyRound className="h-3 w-3" /> Revoke keys
+          </button>
+        )}
+      </div>
     </div>
   );
 }
