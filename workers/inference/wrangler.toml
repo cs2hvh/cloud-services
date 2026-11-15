@@ -143,8 +143,9 @@ CONTROL_PLANE_URL = "https://ahurasense.com"
 # insufficient_balance for platform-billed requests whose payer balance is
 # zero or below (or has no balance row). Usage is settled hourly by the
 # billing sweep either way; this only decides whether an exhausted balance
-# stops traffic. Off at launch; flip to "on" and deploy to enforce.
-BALANCE_ENFORCEMENT = "off"
+# stops traffic. Off at launch; turned on 2026-11-15 after two wallet-less
+# accounts ran up $1,994 in October with nothing stopping them.
+BALANCE_ENFORCEMENT = "on"
 
 # Secrets (set via `wrangler secret put` — never commit values):
 #   • SUPABASE_SERVICE_ROLE_KEY  — for inference.lookup_api_key RPC
