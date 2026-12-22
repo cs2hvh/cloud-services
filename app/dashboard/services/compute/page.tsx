@@ -1,201 +1,113 @@
-import Link from "next/link";
-import { ArrowRight, Cpu, MemoryStick, HardDrive, Server, MapPin } from "lucide-react";
+import Link from 'next/link';
+import { AlertTriangle, ArrowRight, ArrowUpRight, HardDrive, Plus, Server } from 'lucide-react';
 
-import { requireAuthProfile } from "@/lib/supabase/auth";
-import { createClient } from "@/lib/supabase/server";
+import { requireAuthProfile } from '@/lib/supabase/auth';
+import { createClient } from '@/lib/supabase/server';
+import { VPS_PATH, formatRam, loadFleet, visibleRows, emptyFilters, type FleetRow } from './vps/_components/fleet';
+import { FleetSummary, StateBadge, focus, heading, headingFont, primary } from './vps/_components/fleet-summary';
 
-export const dynamic = "force-dynamic";
+export const dynamic = 'force-dynamic';
 
-type FleetStats = {
-    servers: number;
-    cores: number;
-    memoryMB: number;
-    regions: number;
-};
-
-async function getFleetStats(userId: string): Promise<FleetStats> {
-    try {
-        const supabase = await createClient();
-        const { data } = await supabase
-            .from("servers")
-            .select("location, cpu_cores, memory_mb, status")
-            .eq("owner_id", userId)
-            .in("status", ["provisioning", "running", "stopped", "suspended"]);
-
-        const rows = data ?? [];
-        const regions = new Set<string>();
-        let cores = 0;
-        let memoryMB = 0;
-        for (const r of rows) {
-            if (r.location) regions.add(String(r.location));
-            cores += Number(r.cpu_cores ?? 0);
-            memoryMB += Number(r.memory_mb ?? 0);
-        }
-        return { servers: rows.length, cores, memoryMB, regions: regions.size };
-    } catch {
-        return { servers: 0, cores: 0, memoryMB: 0, regions: 0 };
-    }
-}
-
-function formatMemory(mb: number): string {
-    if (!mb) return "0 GB";
-    if (mb < 1024) return `${mb} MB`;
-    return `${(mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 1)} GB`;
+async function getMachines(owner: string) {
+  try {
+    return await loadFleet(await createClient(), owner);
+  } catch {
+    return null;
+  }
 }
 
 export default async function ComputePage() {
-    const user = await requireAuthProfile();
-    const stats = await getFleetStats(user.id);
+  const user = await requireAuthProfile();
+  const rows = await getMachines(user.id);
+  return (
+    <div className="min-h-full bg-[#0a0a0b] px-4 py-7 text-zinc-50 sm:px-8 lg:px-10">
+      <div className="@container mx-auto max-w-6xl space-y-8">
+        <header className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 className={heading} style={headingFont}>Compute</h1>
+            <p className="mt-2 text-sm text-zinc-400">Manage virtual machines and plan dedicated infrastructure.</p>
+          </div>
+          <Link href={VPS_PATH + '/new'} className={primary}><Plus className="size-4" />Create VM</Link>
+        </header>
+        {rows === null ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-300/20 bg-amber-300/5 p-4 text-sm text-amber-100">
+            <AlertTriangle className="size-4" />
+            <span>Fleet totals are unavailable.</span>
+            <Link href={VPS_PATH} className={`rounded-sm text-sky-300 hover:underline ${focus}`}>Retry in inventory</Link>
+          </div>
+        ) : rows.length > 0 && <FleetSummary rows={rows} />}
 
-    return (
-        <div className="p-6 sm:p-8 max-w-6xl mx-auto space-y-10 pb-16">
-            {/* Header */}
-            <header>
-                <h1 className="text-[28px] font-semibold tracking-tight text-white">Compute</h1>
-                <p className="mt-1.5 text-[14px] text-white/55">
-                    Provision virtual servers and bare metal across global regions.
-                </p>
-            </header>
-
-            {/* Service cards */}
-            <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <ServiceCard
-                    href="/dashboard/services/compute/vps"
-                    title="Virtual Servers"
-                    description="On-demand VMs with full control. Spin up in seconds across global regions, scale resources independently."
-                    features={[
-                        "From $5/mo · per-second billing",
-                        "Linux + Windows templates",
-                        "Snapshots, backups, console access",
-                        "Auto-balanced across storage classes",
-                    ]}
-                    accent="blue"
-                    ctaLabel="Deploy a VM"
-                />
-                <ServiceCard
-                    href="/dashboard/services/compute/bare-metal"
-                    title="Bare Metal"
-                    description="Dedicated hardware with no virtualization overhead. Single-tenant for predictable performance and full root."
-                    features={[
-                        "No hypervisor tax — full hardware",
-                        "Custom OS installation",
-                        "Multi-disk RAID configurations",
-                        "BGP / private uplink available",
-                    ]}
-                    accent="amber"
-                    ctaLabel="Configure server"
-                />
-            </section>
-
-            {/* Fleet stats */}
-            <section>
-                <div className="flex items-baseline justify-between mb-3">
-                    <h2 className="text-[15px] font-semibold text-white">Your fleet</h2>
-                    {stats.servers > 0 && (
-                        <Link
-                            href="/dashboard/services/compute/vps"
-                            className="text-[12px] text-white/55 hover:text-white transition-colors inline-flex items-center gap-1"
-                        >
-                            Manage <ArrowRight className="h-3 w-3" />
-                        </Link>
-                    )}
-                </div>
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                    <StatTile icon={<Server className="h-3.5 w-3.5" />} label="Active servers" value={String(stats.servers)} />
-                    <StatTile icon={<Cpu className="h-3.5 w-3.5" />} label="vCPU cores" value={String(stats.cores)} />
-                    <StatTile icon={<MemoryStick className="h-3.5 w-3.5" />} label="Memory" value={formatMemory(stats.memoryMB)} />
-                    <StatTile icon={<MapPin className="h-3.5 w-3.5" />} label="Regions" value={String(stats.regions)} />
-                </div>
-                {stats.servers === 0 && (
-                    <p className="mt-3 text-[12px] text-white/40">
-                        No servers running yet. Deploy your first VM above to get started.
-                    </p>
-                )}
-            </section>
-        </div>
-    );
-}
-
-// ─── Subcomponents ────────────────────────────────────────────
-
-function ServiceCard({
-    href,
-    title,
-    description,
-    features,
-    accent,
-    ctaLabel,
-}: {
-    href: string;
-    title: string;
-    description: string;
-    features: string[];
-    accent: "blue" | "amber";
-    ctaLabel: string;
-}) {
-    const accentClass = accent === "blue" ? "text-[#0095FF]" : "text-amber-300";
-    const accentBg =
-        accent === "blue"
-            ? "from-[#0095FF]/15 to-transparent"
-            : "from-amber-400/15 to-transparent";
-    const Icon = accent === "blue" ? Server : HardDrive;
-
-    return (
-        <Link
-            href={href}
-            className="group relative block rounded-lg border border-white/[0.08] bg-white/[0.015] hover:border-white/[0.16] hover:bg-white/[0.025] transition-colors overflow-hidden"
-        >
-            {/* subtle accent wash in top-right corner */}
-            <div
-                className={`pointer-events-none absolute -top-12 -right-12 h-40 w-40 rounded-full bg-gradient-to-br ${accentBg} blur-2xl opacity-60`}
-                aria-hidden
-            />
-            <div className="relative p-6">
-                <div className="flex items-start justify-between gap-3 mb-4">
-                    <div className={`h-9 w-9 rounded-md border border-white/[0.08] bg-white/[0.04] flex items-center justify-center ${accentClass}`}>
-                        <Icon className="h-4 w-4" strokeWidth={1.75} />
-                    </div>
-                    <ArrowRight className="h-4 w-4 text-white/30 group-hover:text-white/85 transition-colors" />
-                </div>
-                <h3 className="text-[17px] font-semibold text-white tracking-tight">{title}</h3>
-                <p className="mt-1.5 text-[13px] text-white/55 leading-relaxed">{description}</p>
-
-                <ul className="mt-5 space-y-1.5">
-                    {features.map((f) => (
-                        <li key={f} className="flex items-start gap-2 text-[12.5px] text-white/65">
-                            <span className={`mt-1 h-1 w-1 rounded-full shrink-0 ${accent === "blue" ? "bg-[#0095FF]" : "bg-amber-300"}`} />
-                            <span>{f}</span>
-                        </li>
-                    ))}
-                </ul>
-
-                <div className="mt-6 inline-flex items-center gap-1.5 text-[12.5px] font-medium text-white/85 group-hover:text-white transition-colors">
-                    {ctaLabel}
-                    <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-                </div>
-            </div>
+        <section aria-label="Compute services" className="grid gap-4 @2xl:grid-cols-2">
+          <ServiceCard title="Virtual machines" href={VPS_PATH} action="Manage machines"
+            description="Deploy an OS image, choose a plan and manage networking, backups and console access." />
+          <ServiceCard title="Bare metal" href="/dashboard/services/compute/bare-metal" action="Browse hardware"
+            description="Compare dedicated servers by processor, memory and storage. Request a quote for your configuration." metal />
+        </section>
+        {rows && rows.length > 0 && <RecentMachines rows={rows} />}
+        <Link href="/dashboard/services/compute/images"
+          className={`group flex items-center gap-4 rounded-xl border border-white/10 bg-[#111215] p-5 hover:border-white/20 ${focus}`}>
+          <HardDrive className="size-5 shrink-0 text-sky-300" />
+          <span className="flex-1">
+            <span className="block text-sm font-semibold">Custom images</span>
+            <span className="mt-1 block text-[13px] text-zinc-400">Manage saved operating system images for compatible machines.</span>
+          </span>
+          <ArrowUpRight className="size-4 text-zinc-400 group-hover:text-sky-300" />
         </Link>
-    );
+      </div>
+    </div>
+  );
 }
 
-function StatTile({
-    icon,
-    label,
-    value,
-}: {
-    icon: React.ReactNode;
-    label: string;
-    value: string;
+function RecentMachines({ rows }: { rows: FleetRow[] }) {
+  const recent = visibleRows(rows, new Map(), emptyFilters, 'newest').slice(0, 5);
+  return (
+    <section>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <h2 className="font-semibold">Newest machines</h2>
+        <Link href={VPS_PATH} className={`inline-flex items-center gap-1 rounded-sm text-[13px] text-sky-300 hover:underline ${focus}`}>
+          View all ({rows.length}) <ArrowRight className="size-3.5" />
+        </Link>
+      </div>
+      <ul className="divide-y divide-white/[.08] rounded-xl border border-white/10 bg-[#111215]">
+        {recent.map(row => (
+          <li key={row.id}>
+            <Link href={VPS_PATH + '/' + row.id} className={`flex items-center gap-3 rounded-lg px-4 py-3 hover:bg-white/[.03] ${focus}`}>
+              <Server className="hidden size-4 shrink-0 text-zinc-500 @md:block" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium">{row.name}</p>
+                <p className="mt-1 truncate text-xs text-zinc-400">{row.cpu_cores ?? '—'} vCPU · {formatRam(row.memory_mb)} RAM · {row.os || 'OS unavailable'}</p>
+              </div>
+              <span className="hidden w-40 font-mono text-xs text-zinc-400 @xl:block">{row.ip || 'Unassigned'}</span>
+              <div className="w-28 text-right"><StateBadge value={row.status} /></div>
+              <ArrowUpRight className="size-4 shrink-0 text-zinc-500" />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function ServiceCard({ title, href, action, description, metal }: {
+  title: string; href: string; action: string; description: string; metal?: boolean;
 }) {
-    return (
-        <div className="rounded-md border border-white/[0.08] bg-white/[0.015] px-4 py-3.5">
-            <div className="flex items-center gap-1.5 text-white/40 text-[10.5px] uppercase tracking-[0.14em]">
-                {icon}
-                <span>{label}</span>
-            </div>
-            <p className="mt-1.5 text-[20px] font-semibold text-white tabular-nums leading-none">
-                {value}
-            </p>
-        </div>
-    );
+  return (
+    <Link href={href} className={`group flex flex-col rounded-xl border border-white/10 bg-[#111215] p-6 transition-colors hover:border-sky-400/40 ${focus}`}>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <h2 style={headingFont} className="text-xl font-semibold tracking-tight">{title}</h2>
+        <svg width="74" height="56" viewBox="0 0 74 56" fill="none" strokeWidth="1.3" strokeLinejoin="round" aria-hidden
+          className="shrink-0 text-sky-400/70 transition-colors group-hover:text-sky-300">
+          {[2, 1, 0].map(layer => (
+            <g key={layer} transform={`translate(0 ${layer * 10})`} stroke="currentColor">
+              {metal && <path d="M6 15v7l31 13 31-13v-7" fill="#182633" />}
+              <path d="M6 15 37 2 68 15 37 28Z" fill={layer ? '#111820' : '#162a39'} />
+              {metal ? <path d="M11 21l3 1.2m3 1.3 3 1.3" /> : layer === 0 && <path d="M23 15l14-6 14 6-14 6Z" />}
+            </g>
+          ))}
+        </svg>
+      </div>
+      <p className="mb-6 flex-1 text-sm leading-6 text-zinc-400">{description}</p>
+      <span className="flex items-center gap-2 text-sm font-medium text-sky-300">{action}<ArrowRight className="size-4 transition-transform group-hover:translate-x-1" /></span>
+    </Link>
+  );
 }

@@ -1,8 +1,9 @@
-// Linode day-2 operations: power, resize, metrics, console, reset-password,
+// Linode day-2 operations: resize, metrics, console, reset-password,
 // rebuild, backups. Each existing compute route branches here when
 // servers.provider === 'linode'; response shapes match the Proxmox paths so
 // the dashboard components keep working unchanged.
 
+import { instanceHistory } from "./stats";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { LinodeClient } from "@/lib/services/linode/client";
@@ -52,24 +53,6 @@ export function linodeTypeIdFromSlug(planSlug: string | null): string | null {
 function backupsEnabledFor(server: LinodeServerRow): boolean {
     const linode = server.details?.linode as { backups_enabled?: unknown } | undefined;
     return linode?.backups_enabled === true;
-}
-
-// ─── Power ───────────────────────────────────────────────────────────────────
-
-export async function linodePower(
-    server: LinodeServerRow,
-    action: "start" | "stop" | "reboot"
-): Promise<{ status: string }> {
-    const linodeId = requireLinodeId(server);
-    const path =
-        action === "start"
-            ? `/linode/instances/${linodeId}/boot`
-            : action === "stop"
-                ? `/linode/instances/${linodeId}/shutdown`
-                : `/linode/instances/${linodeId}/reboot`;
-    await LinodeClient.post(path, {});
-    // Optimistic final status — realtime sync corrects if the action stalls.
-    return { status: action === "stop" ? "stopped" : "running" };
 }
 
 // ─── Resize ──────────────────────────────────────────────────────────────────
@@ -125,15 +108,20 @@ export async function getLinodeResizeOptions(
         return !availableSizes.has(`${p.class}:${p.vcpus}:${p.memoryMB}`);
     });
 
+    const withBackups = backupsEnabledFor(server);
     const plans: LinodeResizeWirePlan[] = visiblePlans
         .map((p) => {
             const price = resolveLinodePlanPrice(p, region);
+            const rate = Number((price.hourlyUSD + (withBackups ? price.backupsHourlyUSD ?? 0 : 0)).toFixed(5));
             const isCurrent = p.id === currentTypeId;
             let fits = true;
             let reason: string | undefined;
             if (isCurrent) {
                 fits = false;
                 reason = "Current plan";
+            } else if (withBackups && !(Number(price.backupsHourlyUSD) > 0)) {
+                fits = false;
+                reason = "Backup pricing is unavailable for this plan";
             } else if (p.diskGB < currentDiskGB) {
                 // Linode auto disk resize can't shrink below allocated disk.
                 fits = false;
@@ -149,8 +137,8 @@ export async function getLinodeResizeOptions(
                 vcpu: p.vcpus,
                 memoryMB: p.memoryMB,
                 diskGB: p.diskGB,
-                hourlyUSD: price.hourlyUSD,
-                monthlyUSD: price.monthlyUSD,
+                hourlyUSD: rate,
+                monthlyUSD: Number((rate * 720).toFixed(2)),
                 isCurrent,
                 fits,
                 reason,
@@ -172,6 +160,7 @@ export async function getLinodeResizeOptions(
 
 export interface LinodeResizeStart {
     targetTypeId: string;
+    backupsHourly: number;
     /** Frozen customer rate after the resize (plan + backups add-on). */
     newHourlyRate: number;
     newMonthlyRate: number;
@@ -214,6 +203,9 @@ export async function startLinodeResize(
 
     const price = resolveLinodePlanPrice(plan, region);
     const backupsHourly = backupsEnabledFor(server) ? price.backupsHourlyUSD ?? 0 : 0;
+    if (backupsEnabledFor(server) && !(backupsHourly > 0)) {
+        throw Object.assign(new Error("Backup pricing is unavailable for this plan."), { statusCode: 409 });
+    }
     const newHourlyRate = Number((price.hourlyUSD + backupsHourly).toFixed(5));
 
     await LinodeClient.post(`/linode/instances/${linodeId}/resize`, {
@@ -223,6 +215,7 @@ export async function startLinodeResize(
 
     return {
         targetTypeId,
+        backupsHourly,
         newHourlyRate,
         newMonthlyRate: Number((newHourlyRate * 720).toFixed(2)),
         plan: {
@@ -235,10 +228,11 @@ export async function startLinodeResize(
     };
 }
 
-/** Wait for a resize migration to settle (running or offline). ~20 min budget. */
-export async function waitForLinodeResize(linodeId: number) {
+/** Wait for the requested plan and a settled power state in the same observation. */
+export async function waitForLinodeResize(linodeId: number, targetTypeId: string) {
     return pollLinodeInstance(linodeId, {
         until: new Set(["running", "offline"]),
+        expectedType: targetTypeId,
         timeoutMs: 20 * 60_000,
         fastIntervalMs: 10_000,
         fastWindowMs: 2 * 60_000,
@@ -274,17 +268,6 @@ interface VmMetricsWire {
     }>;
 }
 
-function lastValue(series: Array<[number, number]> | undefined): number {
-    if (!series || series.length === 0) return 0;
-    const v = series[series.length - 1]?.[1];
-    return Number.isFinite(v) ? v : 0;
-}
-
-function clampPct(v: number): number {
-    if (!Number.isFinite(v)) return 0;
-    return Math.round(Math.min(100, Math.max(0, v)) * 100) / 100;
-}
-
 function linodeStatusToVmStatus(status: string): string {
     if (status === "offline" || status === "stopped") return "stopped";
     if (status === "running") return "running";
@@ -303,7 +286,7 @@ export async function getLinodeMetricsResponse(
 
     // Redis-cache the upstream fetch: Linode stats move every ~5 min while the
     // dashboard polls every 15 s — no reason to hammer the API (or its 429s).
-    const cacheKey = `linode:metrics:${linodeId}`;
+    const cacheKey = `linode:metrics:v2:${linodeId}`;
     try {
         const { redis } = await import("@/lib/redis");
         const cached = await redis.get(cacheKey);
@@ -329,44 +312,24 @@ export async function getLinodeMetricsResponse(
     ]);
 
     const memTotalBytes = Number(server.memory_mb || instance.specs?.memory || 0) * 1024 * 1024;
-    const cpuSeries = stats?.data?.cpu ?? [];
-    const netInSeries = stats?.data?.netv4?.in ?? [];
-    const netOutSeries = stats?.data?.netv4?.out ?? [];
-    const ioSeries = stats?.data?.io?.io ?? [];
-
+    const history = instanceHistory(stats?.data, instance.specs.vcpus);
+    const latest = history.at(-1);
     const response: VmMetricsWire = {
         ok: true,
         metrics: {
-            cpu: clampPct(lastValue(cpuSeries)),
-            mem_used: 0, // not exposed by the Linode API
+            cpu: latest?.cpu ?? 0,
+            mem_used: 0,
             mem_total: memTotalBytes,
             mem_pct: 0,
-            disk_read: Math.round(lastValue(ioSeries)),
-            disk_write: 0, // Linode reports combined IO only
-            net_in: Math.round(lastValue(netInSeries) / 8), // bits/s → bytes/s
-            net_out: Math.round(lastValue(netOutSeries) / 8),
-            uptime: 0, // not exposed by the Linode API
+            disk_read: latest?.disk_read ?? 0,
+            disk_write: 0,
+            net_in: latest?.net_in ?? 0,
+            net_out: latest?.net_out ?? 0,
+            uptime: 0,
             status: linodeStatusToVmStatus(instance.status),
-            timestamp: new Date().toISOString(),
+            timestamp: new Date(latest ? latest.time * 1000 : Date.now()).toISOString(),
         },
-        history: (() => {
-            const window = cpuSeries.slice(-70);
-            // Series share timestamps; align each by distance from its tail.
-            const at = (arr: Array<[number, number]>, idx: number): number => {
-                const offset = arr.length - window.length + idx;
-                const v = offset >= 0 ? arr[offset]?.[1] : 0;
-                return Number.isFinite(v) ? v : 0;
-            };
-            return window.map(([ts, cpu], idx) => ({
-                time: Math.floor(ts / 1000), // ms → s (Proxmox RRD convention)
-                cpu: clampPct(cpu),
-                mem_pct: 0,
-                net_in: Math.round(at(netInSeries, idx) / 8),
-                net_out: Math.round(at(netOutSeries, idx) / 8),
-                disk_read: Math.round(at(ioSeries, idx)),
-                disk_write: 0,
-            }));
-        })(),
+        history,
     };
 
     try {
@@ -463,16 +426,17 @@ export async function startLinodeRebuild(
  * for a few seconds before flipping, so wait for it to *enter* `restoring`
  * first; polling straight for a terminal status would resolve instantly
  * against the stale one and report the restore finished before it began.
- * Missing the transient window is harmless — the second poll still governs.
+ * Without that transition we cannot prove this restore ran.
  */
 export async function waitForLinodeRestore(linodeId: number) {
-    await pollLinodeInstance(linodeId, {
+    const started = await pollLinodeInstance(linodeId, {
         until: new Set(["restoring"]),
         timeoutMs: 2 * 60_000,
         fastIntervalMs: 5_000,
         fastWindowMs: 60_000,
         slowIntervalMs: 10_000,
     });
+    if (!started.ok) return started;
     return pollLinodeInstance(linodeId, {
         until: new Set(["offline", "running"]),
         timeoutMs: 30 * 60_000,
@@ -504,7 +468,45 @@ export async function renameLinodeInstance(server: LinodeServerRow, label: strin
 
 export async function listLinodeBackups(server: LinodeServerRow): Promise<LinodeBackupsResponse> {
     const linodeId = requireLinodeId(server);
-    return LinodeClient.get<LinodeBackupsResponse>(`/linode/instances/${linodeId}/backups`);
+    const records = await LinodeClient.get<LinodeBackupsResponse>(`/linode/instances/${linodeId}/backups`);
+    return {
+        automatic: records.automatic ?? [],
+        snapshot: {
+            current: records.snapshot?.current ?? null,
+            in_progress: records.snapshot?.in_progress ?? null,
+        },
+    };
+}
+
+/** Verify live membership before the destructive POST. The provider's backup
+ * ID alone does not identify the server that owns it on a shared account. */
+export async function verifyLinodeRestore(
+    server: LinodeServerRow,
+    backupId: number,
+    ownerId: string,
+): Promise<boolean> {
+    const id = requireLinodeId(server);
+    const vm = await getLinodeInstance(id);
+    const owners = vm.tags?.filter(tag => tag.startsWith("owner:")) ?? [];
+    const availability = vm.backups as { enabled: boolean; available?: boolean } | undefined;
+    if (vm.id !== id || vm.region !== server.location || owners.length !== 1 ||
+        owners[0] !== `owner:${ownerId}` || !vm.tags.includes("panel") ||
+        !["running", "offline"].includes(vm.status) ||
+        !availability?.enabled || availability.available !== true) return false;
+
+    const list = await listLinodeBackups(server);
+    if (list.snapshot.in_progress || list.automatic.some(b =>
+        ["pending", "running", "needsPostProcessing"].includes(b.status))) return false;
+    const current = [...list.automatic, list.snapshot.current].find(backup => backup?.id === backupId);
+    if (!current) return false;
+    const details = await LinodeClient.get<typeof current & { available: boolean; region: string }>(
+        `/linode/instances/${id}/backups/${backupId}`
+    );
+    return !!details && details.id === backupId && details.region === vm.region &&
+        details.created === current.created && details.status === "successful" && details.available === true &&
+        !!details.finished && Number.isFinite(Date.parse(details.finished)) &&
+        !!details.disks?.length && details.disks.every(d => Number.isSafeInteger(d.size) && d.size > 0) &&
+        details.disks.reduce((sum, disk) => sum + disk.size, 0) <= vm.specs.disk;
 }
 
 export async function enableLinodeBackups(server: LinodeServerRow): Promise<void> {

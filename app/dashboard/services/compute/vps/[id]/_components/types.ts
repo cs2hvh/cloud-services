@@ -6,6 +6,8 @@ import {
   Network,
   Settings2,
   DatabaseBackup,
+  History,
+  HardDrive,
 } from 'lucide-react';
 
 /* ─── types ──────────────────────────────────────────────────────── */
@@ -95,11 +97,25 @@ export const TABS: TabItem[] = [
     description: 'IP and traffic.',
   },
   {
+    value: 'storage',
+    label: 'Storage & boot',
+    icon: HardDrive,
+    eyebrow: 'Storage',
+    description: 'Disks, volumes and boot profiles.',
+  },
+  {
     value: 'backups',
     label: 'Backups',
     icon: DatabaseBackup,
     eyebrow: 'Protection',
     description: 'Automatic + snapshots.',
+  },
+  {
+    value: 'activity',
+    label: 'Activity',
+    icon: History,
+    eyebrow: 'History',
+    description: 'Recent server events.',
   },
   {
     value: 'settings',
@@ -110,10 +126,10 @@ export const TABS: TabItem[] = [
   },
 ];
 
-/** Tabs applicable to a server row — Backups is Linode-only. */
+/** Limit tabs to capabilities supported by the selected server. */
 export function tabsForServer(server: Pick<ServerData, 'provider'>): TabItem[] {
   if (server.provider === 'linode') return TABS;
-  return TABS.filter((t) => t.value !== 'backups');
+  return TABS.filter((t) => !['backups', 'storage', 'activity'].includes(t.value));
 }
 
 /* ─── helpers ────────────────────────────────────────────────────── */
@@ -133,7 +149,8 @@ export function statusColor(status: string) {
   }
 }
 
-export function getAccessInfo(os: string) {
+export function getAccessInfo(os: string, provider?: ServerData['provider']) {
+  if (provider === 'linode') return { isRDP: false, user: 'root' };
   const osL = os.toLowerCase();
   const isRDP = osL.includes('windows') || osL.includes('desktop');
   const user = osL.includes('windows')

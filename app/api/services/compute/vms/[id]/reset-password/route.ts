@@ -5,7 +5,9 @@
 // password to the owner. The password is never returned to the frontend and
 // never stored — it exists only in the email.
 
-import { NextRequest, after } from "next/server";
+import { NextRequest } from "next/server";
+import { withVmLease, type VmBackground } from "@/lib/services/compute/with-vm-lease";
+import { VmLockError } from "@/lib/services/compute/mutation-lock";
 import { randomBytes } from "crypto";
 
 import { createClient, createWorkerClient } from "@/lib/supabase/server";
@@ -107,7 +109,13 @@ export async function POST(_req: NextRequest, ctx: Ctx) {
   // ── Linode-backed servers: orchestrated offline reset (shutdown → set →
   // boot). Takes a few minutes; runs in the background with realtime stages.
   if (server.provider === "linode") {
-    return handleLinodeResetPassword({ supabase, server, serverId, user });
+    try {
+      return await withVmLease(serverId, "reset", defer =>
+        handleLinodeResetPassword({ supabase, server, serverId, user }, defer));
+    } catch (e) {
+      if (e instanceof VmLockError) return Response.json({ ok: false, error: e.message }, { status: e.status });
+      throw e;
+    }
   }
 
   if (String(server.status) !== "running") {
@@ -211,7 +219,7 @@ async function handleLinodeResetPassword({
   server: Record<string, unknown>;
   serverId: number;
   user: { id: string; email?: string | null; user_metadata?: Record<string, unknown> };
-}) {
+}, after: VmBackground) {
   const status = String(server.status);
   if (status !== "running" && status !== "stopped") {
     return Response.json(

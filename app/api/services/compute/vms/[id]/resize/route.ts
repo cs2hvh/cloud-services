@@ -50,7 +50,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
   const supabase = await createWorkerClient();
   const { data: server } = await supabase
     .from("servers")
-    .select("id, location, cpu_cores, memory_mb, disk_gb, tier, plan_slug, owner_id, status, provider, linode_id")
+    .select("id, location, cpu_cores, memory_mb, disk_gb, tier, plan_slug, owner_id, status, provider, linode_id, details")
     .eq("id", serverId)
     .maybeSingle();
 
@@ -74,6 +74,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
           plan_slug: server.plan_slug as string | null,
           memory_mb: server.memory_mb as number | null,
           disk_gb: server.disk_gb as number | null,
+          details: server.details as Record<string, unknown> | null,
         },
         supabase
       );

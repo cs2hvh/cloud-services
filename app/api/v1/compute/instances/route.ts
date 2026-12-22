@@ -11,7 +11,8 @@ import {
 import { resolveAuthEmail } from "@/lib/api-auth";
 import { createWorkerClient } from "@/lib/supabase/server";
 import { handleLinodeCreate } from "@/lib/services/compute/providers/linode/create";
-import { createComputeInstanceSchema } from "@/lib/validation/compute";
+import { ACTIVE_VM_STATUSES, MAX_VMS_PER_USER, createComputeInstanceSchema } from "@/lib/validation/compute";
+import { checkIdempotency, getIdempotencyKey } from "@/lib/idempotency";
 
 export const GET = withV1Auth("compute:list", async (_req, auth) => {
   const supabase = await createWorkerClient();
@@ -52,18 +53,34 @@ export const POST = withV1Auth("compute:create", async (req, auth) => {
     return v1TransformValidationError(validation.error);
   }
 
-  const email = await resolveAuthEmail(auth);
-  const supabase = await createWorkerClient();
-
-  // Delegate to the shared Linode create pipeline (billing hold → provider
-  // create → servers row → background poll + settle). Its response shape is
-  // returned as-is so v1 and dashboard creates behave identically.
-  const response = await handleLinodeCreate({
-    user: { id: auth.userId, email: email ?? null },
-    body: validation.data as Record<string, unknown>,
-    supabase,
-    idempComplete: null,
-  });
-
-  return response as NextResponse;
+  // Replays return the original accepted deployment even if it filled the last slot.
+  const key = getIdempotencyKey(req.headers);
+  const request = key ? await checkIdempotency(`vm-create:${auth.userId}:${key}`) : null;
+  if (request?.status === "completed") return NextResponse.json(request.data);
+  if (request?.status === "in-progress" || (request && !(await request.reserve()))) {
+    return v1Error("IN_PROGRESS", 409, "This deployment is already in progress.");
+  }
+  let accepted = false;
+  try {
+    const supabase = await createWorkerClient();
+    const { count, error } = await supabase.from("servers").select("id", { count: "exact", head: true })
+      .eq("owner_id", auth.userId).in("status", ACTIVE_VM_STATUSES);
+    if (error || count == null) {
+      return v1Error("UNAVAILABLE", 503, "Unable to verify server capacity. Try again shortly.");
+    }
+    if (count >= MAX_VMS_PER_USER) {
+      return v1Error("QUOTA_EXCEEDED", 429, `You have reached the maximum of ${MAX_VMS_PER_USER} active servers.`);
+    }
+    const email = await resolveAuthEmail(auth);
+    const response = await handleLinodeCreate({
+      user: { id: auth.userId, email: email ?? null },
+      body: validation.data,
+      supabase,
+      idempComplete: request?.complete ?? null,
+    });
+    accepted = response.ok;
+    return response as NextResponse;
+  } finally {
+    if (!accepted && request) await request.abort().catch(() => {});
+  }
 });

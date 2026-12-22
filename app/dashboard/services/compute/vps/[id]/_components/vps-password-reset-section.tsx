@@ -18,7 +18,7 @@ export function VpsPasswordResetSection({ server }: { server: ServerData }) {
   const [confirming, setConfirming] = useState(false);
   const [resetting, setResetting] = useState(false);
 
-  const access = getAccessInfo(server.os);
+  const access = getAccessInfo(server.os, server.provider);
   const proto = access.isRDP ? 'RDP' : 'SSH';
   const isRunning = server.status === 'running';
 

@@ -20,8 +20,10 @@ export async function getLinodeInstance(linodeId: number): Promise<LinodeInstanc
 }
 
 export interface PollOptions {
-    /** Statuses that resolve the poll. */
+    /** Statuses that may resolve the poll. */
     until: ReadonlySet<string>;
+    /** A resize can still report the old plan in a settled power state. */
+    expectedType?: string;
     /** Overall deadline. */
     timeoutMs: number;
     /** Poll every `fastIntervalMs` for the first `fastWindowMs`, then `slowIntervalMs`. */
@@ -64,7 +66,10 @@ export async function pollLinodeInstance(
             const instance = await getLinodeInstance(linodeId);
             last = instance;
             await opts.onTick?.(instance);
-            if (opts.until.has(instance.status)) {
+            if (
+                opts.until.has(instance.status) &&
+                (opts.expectedType === undefined || instance.type === opts.expectedType)
+            ) {
                 return { ok: true, timedOut: false, instance };
             }
         } catch (e) {

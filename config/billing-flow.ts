@@ -140,16 +140,21 @@ export async function closeActiveBilling({
   serviceId,
   serviceType,
   closeActive,
+  requireClosure = false,
 }: {
   userId: string;
   serviceId: string;
   serviceType: "database" | "kubernetes" | "objectspace" | "spectrum" | "platform_apps" | "gpu_pod" | "inference_vector" | "compute" | "custom_image";
   closeActive: () => Promise<number>;
+  /** Keep the owning resource traceable until BOTH close attempts succeed. */
+  requireClosure?: boolean;
 }): Promise<void> {
   let v1Estimate = 0;
+  let legacyFailed = false;
   try {
     v1Estimate = await closeActive();
   } catch (e) {
+    legacyFailed = true;
     // A failed v1 close must not stop the v2 meter from closing below; a meter
     // that outlives its resource is what charged one customer $4,629.91 for a
     // deleted bucket.
@@ -160,7 +165,9 @@ export async function closeActiveBilling({
     await closeMeter(serviceType as MeteredService, serviceId);
   } catch (meterErr) {
     console.error("[closeActiveBilling] v2 meter close failed:", meterErr);
+    if (requireClosure) throw meterErr;
   }
+  if (requireClosure && legacyFailed) throw new Error("Legacy billing cleanup failed");
 
   if (v1Estimate > 0) {
     console.log(
@@ -243,6 +250,8 @@ export async function releaseProvision(
 // transient 1h hold release and the setup-transaction record are best-effort.
 export async function settleProvision(params: {
   reservation: ProvisionReservation;
+  /** A caller with provider rollback can fail provisioning on a missing v2 meter. */
+  requireMeter?: boolean;
   initialCost: number;
   hourlyRate: number;
   serviceId: string;
@@ -268,15 +277,8 @@ export async function settleProvision(params: {
     hourlyRate: params.hourlyRate,
   });
 
-  // Billing v2 shadow meter, opened HERE rather than at each of the twelve
-  // call sites that provision something. Wiring this per-service was the first
-  // attempt and it covered two of ten — every service already funnels through
-  // this function, so doing it once is both complete and impossible to forget
-  // when the eleventh service is added.
-  //
-  // v2 charges nothing until scripts/billing/sweep.ts is run with --apply, so
-  // running both meters in parallel cannot double-bill. That overlap is the
-  // point: it is what makes the pre-cutover comparison possible.
+  // The hourly sweep reads the v2 meter. Callers with compensating teardown
+  // must confirm that registration before releasing the reserve.
   try {
     await openMeter({
       serviceType: params.serviceType as MeteredService,
@@ -286,9 +288,8 @@ export async function settleProvision(params: {
       units: params.units,
     });
   } catch (meterErr) {
-    // Never fail a provision for the shadow meter. v1 is still the system of
-    // record until cutover; the v2 sweep reports anything that went missing.
     console.error("[settleProvision] v2 meter open failed:", meterErr);
+    if (params.requireMeter) throw meterErr;
   }
 
   // Meter is live — from here we must NOT throw. Release the transient hour-hold.

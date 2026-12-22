@@ -3,6 +3,7 @@ import { createWorkerClient } from "@/lib/supabase/server";
 import { requireAdmin } from "@/lib/supabase/auth";
 import { Agent as UndiciAgent } from "undici";
 import { removeHostRoute, type ProxmoxHost } from "@/lib/proxmox-utils";
+import { destroyServer } from "@/lib/services/compute/server-lifecycle";
 
 export const dynamic = "force-dynamic";
 
@@ -204,7 +205,7 @@ export async function DELETE(req: NextRequest) {
     // Get server details
     const { data: server, error: serverErr } = await supabase
       .from("servers")
-      .select("id, name, vmid, node, location, ip")
+      .select("id, name, vmid, node, location, ip, provider")
       .eq("id", serverId)
       .maybeSingle();
 
@@ -220,6 +221,22 @@ export async function DELETE(req: NextRequest) {
         { ok: false, error: "Server not found" },
         { status: 404 }
       );
+    }
+
+    // The legacy Proxmox teardown below must never discard a live Linode.
+    if (server.provider === "linode") {
+      const result = await destroyServer(Number(server.id));
+      if (!result.success) {
+        return NextResponse.json(
+          { ok: false, error: "Unable to confirm server deletion." },
+          { status: result.providerFailed ? 502 : 500 }
+        );
+      }
+      return NextResponse.json({
+        ok: true,
+        message: result.message ?? "Server deleted successfully",
+        cleanupPending: result.cleanupPending,
+      });
     }
 
     const vmid = (server as Record<string, unknown>).vmid;

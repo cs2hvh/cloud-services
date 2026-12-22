@@ -4,7 +4,7 @@ import { withV1Auth, v1Error, v1Ok } from "@/lib/api/v1-middleware";
 import { v1TransformValidationError } from "@/lib/api/v1-helpers";
 import { v1ExtractInstanceId, v1LoadOwnedInstance } from "@/lib/api/v1-compute-helpers";
 import { createWorkerClient } from "@/lib/supabase/server";
-import { linodePower } from "@/lib/services/compute/providers/linode/ops";
+import { linodePower } from "@/lib/services/compute/providers/linode/power";
 import { computeActionSchema } from "@/lib/validation/compute";
 
 /** v1 wire action → provider power op. */
@@ -43,29 +43,14 @@ export const POST = withV1Auth("compute:action", async (req, auth, context) => {
   }
 
   const action = validation.data.action;
-  try {
-    const result = await linodePower(
-      {
-        id: instanceId!,
-        linode_id: server!.linode_id as number,
-        location: (server!.location as string | null) ?? null,
-        plan_slug: (server!.plan_slug as string | null) ?? null,
-      },
-      ACTION_MAP[action]
-    );
-
-    // Optimistic final status — realtime sync corrects if the action stalls.
-    await supabase.from("servers").update({ status: result.status }).eq("id", instanceId!);
-
-    return v1Ok({
-      data: {
-        id: instanceId,
-        action,
-        status: result.status,
-      },
-    });
-  } catch (e) {
-    console.error("[v1/compute:action] power action failed:", e instanceof Error ? e.message : e);
-    return v1Error("PROVIDER_ERROR", 502, `Unable to ${action} the instance. Please try again later.`);
-  }
+  const result = await linodePower(
+    supabase,
+    { id: instanceId!, linode_id: server.linode_id as number, status: String(server.status) },
+    ACTION_MAP[action]
+  );
+  if (!result.ok) return v1Error(result.code, result.httpStatus, result.message);
+  return v1Ok(
+    { data: { id: instanceId, action, status: result.status, pending: result.pending } },
+    result.pending ? 202 : 200
+  );
 });

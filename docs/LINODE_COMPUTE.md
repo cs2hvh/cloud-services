@@ -1,5 +1,8 @@
 # Compute / Virtual Servers — Linode Resell (Operator Runbook)
 
+See the [VM engineering checklist](compute/VM-PARITY.md) for release differences,
+the operation inventory and known recovery and billing gaps.
+
 > Internal engineering documentation. The service is customer-facing, but this
 > doc is not — it names the upstream provider (Linode/Akamai). **Never** surface
 > the provider name in dashboard UI, toasts, errors, or emails. Supersedes
@@ -29,9 +32,8 @@ account. Three seams keep it maintainable:
   row.
 - **Frozen-rate billing** — the customer's hourly rate is computed once and
   written to `servers.hourly_cost` at create/resize/backup-toggle time.
-  Upstream price drift never re-prices a running server. The shared billing
-  spine (`billing.active_compute` + credit cron) is unchanged from the Proxmox
-  era.
+  The v2 hourly sweep reads `billing.service_meters` and the stored rate.
+  The legacy `billing.active_compute` table is still written for compatibility.
 
 ```
 dashboard → app/api/services/compute/vms/*  ──┐  (branch on servers.provider)
@@ -86,12 +88,10 @@ via Redis NX locks, so overlapping cron fire is harmless (`skipped: true`).
 | Catalog sync (regions/types/images/availability) | `POST /api/internal/linode/sync` | hourly (availability is the only fast-moving dataset) | `lock:linode-catalog-sync` |
 | Fleet reconcile (drift detection, see §8) | `POST /api/internal/linode/reconcile` | every 6 h | `lock:linode-reconcile` |
 
-Example crontab:
-
-```cron
-0 * * * *   curl -s -X POST -H "Authorization: Bearer $CRON_SECRET" https://<host>/api/internal/linode/sync
-15 */6 * * * curl -s -X POST -H "Authorization: Bearer $CRON_SECRET" https://<host>/api/internal/linode/reconcile
-```
+The [inference Worker](../workers/inference/src/index.ts#L244-L257) schedules
+catalog sync at minute 07 each hour and reconciliation at minute 15 every six
+hours UTC. Check its deployed version and successful runs before configuring
+any alternative scheduler.
 
 Admin-triggered equivalents (no cron token needed, audited):
 `POST /api/admin/linode/sync`, `POST /api/admin/linode/reconcile`.
@@ -126,21 +126,20 @@ backupsHourly = backups list price × markup_pct  (add-on; floor does NOT apply)
 2. **Provision** — `POST /linode/instances` → `servers` row
    (`status=provisioning`) → respond; a background `after()` polls to
    `running`.
-3. **Settle** — `settleProvision` registers the meter
-   (`billing.active_compute` keyed by `servers.billing_service_id`) and
-   refunds the transient 1 h hold. If meter registration fails the instance is
-   torn down — nothing runs unmetered.
-4. **Meter** — the hourly billing sweep (`scripts/billing/sweep.ts`, systemd
-   timer `ahura-billing-sweep` at `*:10`) charges the hour that has just
-   completed against `active_compute`, at the rate frozen on
-   `servers.hourly_cost` when the server was created. Price changes are not
-   retroactive. This replaced `credit-system-cron/cron-worker.js`, which died on
-   2026-08-24; see [PRODUCTION.md §6](PRODUCTION.md).
-5. **Grace** — on empty balance the shared grace flow applies (7-day
-   non-payment window), after which…
-6. **Destroy** — `destroyServer` (user delete or grace expiry): delete the
-   Linode instance (404 = already gone = success), `closeActiveBilling`
-   prorates the final sliver and removes the meter, row deleted.
+3. **Settle** — for Linode, `settleProvision` now requires the v2 meter
+   before releasing the hold and announcing readiness. Verify one open
+   compute meter for `servers.billing_service_id` and check rollback errors.
+4. **Meter** — `ahura-billing-sweep` runs at minute 10, targeting the previous
+   completed hour. It rejects compute meters opened after that hour. It
+   still reads currently open meters and current server state.
+   Stopped VMs remain billable. Check lifetime boundaries before any replay.
+   A scoped `--service compute` run reports to the invoking process. It skips
+   inference settlement and does not count as a complete sweep for the watchdog.
+5. **Insufficient funds** — inspect usage failures and arrears. Confirm the
+   active grace scheduler before promising a suspension or deletion deadline.
+6. **Destroy** — customer deletion now requires a confirmed provider result.
+   Retain the VM mapping if meter cleanup fails. See the [rollout checklist](compute/VM-PARITY.md)
+   for protection, cleanup and the separate admin release's legacy debit risk.
 
 ## 7. Day-2 op mapping
 
@@ -148,7 +147,11 @@ backupsHourly = backups list price × markup_pct  (add-on; floor does NOT apply)
 |---|---|---|
 | Start / Stop / Reboot | `POST /api/services/compute/vms/power` | `POST /linode/instances/{id}/boot` / `.../shutdown` / `.../reboot` |
 | Metrics tab | `GET /api/services/compute/vms/{id}/metrics` | `GET /linode/instances/{id}` + `GET .../stats` (60 s Redis cache) |
-| Console | `GET /api/services/compute/vms/{id}/console` | `POST /linode/instances/{id}/lish` (weblish URL) |
+| Network inventory | `GET /api/services/compute/vms/{id}/network` or `GET /api/v1/compute/instances/{instanceId}/network` | Per-instance `GET .../ips` and `GET .../transfer`. Either result can be null if unavailable. |
+| Console | `POST /api/services/compute/vms/{id}/console` | `POST /linode/instances/{id}/lish` (existing integration, verify account support) |
+| Storage and boot | `GET/POST /api/services/compute/vms/{id}/storage` | Instance disks, configs, attached volumes, boot and rescue |
+| Instance management | `GET/PATCH /api/services/compute/vms/{id}/management` | Scoped activity, traffic, tags, reverse DNS, backup windows and host preferences |
+| Historical monitoring | `GET /api/services/compute/vms/{id}/metrics-history?month=YYYY-MM` | Previous months within the monitoring retention window |
 | Resize (list + apply) | `GET/POST /api/services/compute/vms/{id}/resize` | `POST /linode/instances/{id}/resize` (`allow_auto_disk_resize: true`) |
 | Reset root password | `POST /api/services/compute/vms/{id}/reset-password` | shutdown → `POST .../password` → boot (orchestrated) |
 | Rebuild (reinstall OS) | `POST /api/services/compute/vms/{id}/rebuild` | `POST /linode/instances/{id}/rebuild` |
@@ -169,9 +172,8 @@ backupsHourly = backups list price × markup_pct  (add-on; floor does NOT apply)
 - **Foreign** — instances *without* the `panel` tag: counted, never touched
   (the account may host manually created machines).
 - **Orphaned rows** — `servers` rows whose instance is gone upstream: flagged
-  `status='error'` and the `active_compute` meter is closed (prorated final
-  charge) so customers never pay for a deleted instance. Idempotent across
-  runs; per-row failures are counted in `orphanedRowErrors` and logged.
+  `status='error'` and billing closure is requested. Check the actual meter
+  end time even when `orphanedRowErrors` is zero.
 - A 15-minute grace window on both sides absorbs in-flight creates between the
   two snapshots.
 
@@ -184,10 +186,10 @@ both routes and written to the audit log by the admin route
 
 ## 9. Known limitations
 
-- **No memory metric** — the Linode stats API exposes CPU/IO/network only.
-  The monitoring tab reports `mem_used/mem_pct = 0`; disk write is folded into
-  the combined IO series.
-- **No uptime** — not exposed by the API; reported as `0`.
+- **Memory and uptime** — the legacy stats API omits both. The dashboard
+  labels memory as allocated and hides unknown uptime. The adapter's zero
+  placeholders for unsupported fields must never be used for alerting.
+  The legacy disk series is measured in blocks written.
 - **Console is weblish only** — Lish over HTTPS (serial console). No
   VNC/glish surface in the dashboard.
 - **Transfer pool is account-wide** — customer plans include a per-instance
@@ -218,12 +220,12 @@ both routes and written to the audit log by the admin route
    switch fails *open* when the row is missing — set it explicitly before
    announcing.
 3. Catalog synced; status card green; markups/floors reviewed (§5).
-4. Cron entries installed (§4) and observed to run (check `skipped`/summary).
+4. Worker schedules verified (§4) and observed to run (check `skipped`/summary).
 5. **Staff test** with the switch off (admins can flip it briefly in a
    maintenance window, or test in staging): create → poll to running → SSH in
    (key + password) → metrics → resize → backups on → snapshot → reset
-   password → rebuild → delete. Verify `active_compute` rows open/close and
-   the final prorated charge lands.
+   password → rebuild → delete. Verify provider state, v2 meter start/end,
+   wallet and ledger entries. Compare customer and staff paths for duplicate charges.
 6. Run a manual reconcile (`POST /api/admin/linode/reconcile`) — expect zero
    untracked/orphaned.
 7. **Enable** — flip `linode_deploy_enabled = true`; watch the first organic

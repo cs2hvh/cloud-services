@@ -11,6 +11,8 @@
 // (+ backups add-on when enabled) — upstream price drift never re-prices a
 // running server.
 
+import { createComputeInstanceSchema } from "@/lib/validation/compute";
+import { HOURS_IN_MONTH } from "@/lib/pricing/hours";
 import { after } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -41,6 +43,7 @@ import { sendServiceEventEmail } from "@/lib/services/shared/service-event-email
 import { NotificationService, createServiceNotification } from "@/lib/notifications/service";
 import { deleteLinodeInstance, pollLinodeInstance } from "./lifecycle";
 import { sanitizeProviderMessage } from "./errors";
+import { backupSourceFailure, verifyBackupDeployment } from "./backup-source";
 
 const PROVISION_TIMEOUT_MS = 10 * 60_000;
 const LINODE_PLAN_SLUG_PREFIX = "linode:";
@@ -113,13 +116,13 @@ function mapLinodeErrorToResponse(le: LinodeError): Response {
                 { status: 429 }
             );
         case "AUTH":
-            console.error("[Linode Create] provider auth failed:", le.message);
+            console.error("[Linode Create] provider auth failed");
             return Response.json(
                 { ok: false, error: "The provisioning service is temporarily unavailable. Please try again later." },
                 { status: 503 }
             );
         default:
-            console.error("[Linode Create] provider error:", le.code, le.message);
+            console.error("[Linode Create] provider error:", le.code);
             return Response.json(
                 { ok: false, error: "Unable to create your server right now. Please try again later." },
                 { status: 502 }
@@ -149,39 +152,31 @@ export async function handleLinodeCreate({
     }
 
     // ── Parse + basic validation ─────────────────────────────────────────────
-    const region = String(body.region || "");
-    const rawType = String(body.type || body.planSlug || "");
+    const parsed = createComputeInstanceSchema.safeParse({
+        ...body,
+        type: body.type ?? body.planSlug,
+        image: body.image ?? body.os,
+        label: body.label ?? body.hostname,
+        root_pass: body.root_pass ?? body.sshPassword,
+    });
+    if (!parsed.success) {
+        return Response.json({ ok: false, error: parsed.error.issues[0].message }, { status: 400 });
+    }
+    const { region, type: rawType, image: imageId, label: requestedLabel, backup_source: backup,
+        root_pass: rootPass, user_data: userData, expected_hourly_usd: expectedHourly } = parsed.data;
     const typeId = rawType.startsWith(LINODE_PLAN_SLUG_PREFIX)
         ? rawType.slice(LINODE_PLAN_SLUG_PREFIX.length)
         : rawType;
-    const imageId = String(body.image || body.os || "");
-    const requestedLabel = String(body.label || body.hostname || "");
-    const rootPass = String(body.root_pass || body.sshPassword || "");
-    const backupsEnabled = body.backups_enabled === true;
-    const diskEncryption = body.disk_encryption !== false; // default on where supported
-    const sshKeyIds = Array.isArray(body.ssh_key_ids)
-        ? (body.ssh_key_ids as unknown[]).map(String).slice(0, 25)
-        : [];
-
-    if (!region) return Response.json({ ok: false, error: "region is required" }, { status: 400 });
-    if (!typeId) return Response.json({ ok: false, error: "type is required" }, { status: 400 });
-    if (!imageId) return Response.json({ ok: false, error: "image is required" }, { status: 400 });
-    if (!requestedLabel) {
-        return Response.json({ ok: false, error: "label is required" }, { status: 400 });
-    }
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{1,62}[a-zA-Z0-9]$/.test(requestedLabel)) {
-        return Response.json(
-            { ok: false, error: "Label must be 3-64 characters of letters, numbers, dots, dashes or underscores, starting and ending with a letter or number." },
-            { status: 400 }
-        );
-    }
-    const passError = validateRootPassword(rootPass);
+    const backupsEnabled = parsed.data.backups_enabled === true;
+    const diskEncryption = parsed.data.disk_encryption !== false;
+    const sshKeyIds = [...new Set(parsed.data.ssh_key_ids ?? [])];
+    const passError = backup ? null : validateRootPassword(rootPass ?? "");
     if (passError) return Response.json({ ok: false, error: passError }, { status: 400 });
 
     // ── Catalog validation (region / plan / image / availability) ───────────
     const catalog = await getLinodeCatalog(supabase);
     const catalogRegion = findLinodeRegion(catalog, region);
-    if (!catalogRegion) {
+    if (!catalogRegion || catalogRegion.status !== "ok") {
         return Response.json(
             { ok: false, error: "This region is currently unavailable. Please select a different region." },
             { status: 404 }
@@ -189,17 +184,62 @@ export async function handleLinodeCreate({
     }
     const plan = findLinodePlan(catalog, typeId);
     if (!plan) {
-        return Response.json({ ok: false, error: `Unknown plan: ${typeId}` }, { status: 400 });
+        return Response.json({ ok: false, error: "Select a currently available plan." }, { status: 400 });
     }
-    const image = findLinodeImage(catalog, imageId);
+    // Do not infer an OS from the source VM. It may have been rebuilt
+    // since the restore point, and the backup contains no OS identifier.
+    const image = backup ? { id: null, label: "Restored backup", sizeMB: 0 }
+        : findLinodeImage(catalog, imageId!);
     if (!image) {
-        return Response.json({ ok: false, error: `Unknown image: ${imageId}` }, { status: 400 });
+        return Response.json({ ok: false, error: "Select a currently available image." }, { status: 400 });
     }
     if (!isTypeAvailableInRegion(catalog, typeId, region)) {
         return Response.json(
-            { ok: false, error: `${plan.label} is out of stock in ${catalogRegion.label}. Please pick a different region or plan.` },
+            { ok: false, error: "This plan is out of stock in the selected region." },
             { status: 409 }
         );
+    }
+
+    if (image.sizeMB > plan.diskGB * 1024) {
+        return Response.json({ ok: false, error: "The image needs more storage. Choose a larger plan." }, { status: 400 });
+    }
+    const supportsDiskEncryption = catalogRegion.capabilities.includes("Disk Encryption");
+    if (parsed.data.disk_encryption && !supportsDiskEncryption) {
+        return Response.json({ ok: false, error: "Disk encryption is unavailable in this region." }, { status: 409 });
+    }
+
+    // Reprice at submission before taking funds or creating paid resources.
+    const price = resolveLinodePlanPrice(plan, region);
+    if (backupsEnabled && (!catalogRegion.capabilities.includes("Backups") ||
+        price.backupsHourlyUSD == null || !(price.backupsHourlyUSD > 0))) {
+        return Response.json({ ok: false, error: "Backups are unavailable for this plan and region." }, { status: 409 });
+    }
+    const backupsHourly = backupsEnabled ? price.backupsHourlyUSD ?? 0 : 0;
+    const hourlyCost = Number((price.hourlyUSD + backupsHourly).toFixed(5));
+    const monthlyCost = Number((hourlyCost * HOURS_IN_MONTH).toFixed(2));
+    if (!(price.hourlyUSD > 0) || !Number.isFinite(hourlyCost)) {
+        return Response.json({ ok: false, error: "Pricing is unavailable. Choose another plan." }, { status: 503 });
+    }
+    if (expectedHourly != null && hourlyCost !== Number(expectedHourly.toFixed(5))) {
+        return Response.json({ ok: false, error: "The hourly price changed. Refresh the page and review the new price before deploying." }, { status: 409 });
+    }
+
+    // Region metadata is synced locally. Image capabilities are not stored,
+    // so only opted-in deployments need a read for this specific public image.
+    if (userData) {
+        if (!catalogRegion.capabilities.includes("Metadata")) {
+            return Response.json({ ok: false, error: "Cloud-init is unavailable in this region." }, { status: 409 });
+        }
+        try {
+            const info = await LinodeClient.get<{ is_public: boolean; capabilities?: string[] }>(
+                `/images/${image.id}`
+            );
+            if (!info.is_public || !info.capabilities?.includes("cloud-init")) {
+                return Response.json({ ok: false, error: "This image does not support cloud-init. Select another image or turn off cloud-init." }, { status: 409 });
+            }
+        } catch {
+            return Response.json({ ok: false, error: "Could not verify cloud-init support for this image. Try again shortly." }, { status: 503 });
+        }
     }
 
     // ── Resolve SSH keys ─────────────────────────────────────────────────────
@@ -231,11 +271,13 @@ export async function handleLinodeCreate({
             .then(() => {}, () => {});
     }
 
-    // ── Freeze the customer rate ─────────────────────────────────────────────
-    const price = resolveLinodePlanPrice(plan, region);
-    const backupsHourly = backupsEnabled ? price.backupsHourlyUSD ?? 0 : 0;
-    const hourlyCost = Number((price.hourlyUSD + backupsHourly).toFixed(5));
-    const monthlyCost = Number((hourlyCost * 720).toFixed(2));
+    if (backup) {
+        try {
+            await verifyBackupDeployment(supabase, user.id, backup, region, typeId);
+        } catch (error) {
+            return backupSourceFailure(error);
+        }
+    }
 
     // ── Billing hold (identical semantics to the Proxmox path) ──────────────
     const reservationResult = await reserveProvision({
@@ -246,26 +288,27 @@ export async function handleLinodeCreate({
     const reservation = reservationResult.reservation;
     if (!reservationResult.ok) {
         return Response.json(
-            { ok: false, error: `Insufficient balance. You need at least $${hourlyCost.toFixed(2)} to create this server.` },
+            { ok: false, error: `Insufficient balance. You need at least $${hourlyCost.toFixed(5)} to create this server.` },
             { status: 402 }
         );
     }
 
     // ── Create the instance ──────────────────────────────────────────────────
     const label = buildLinodeLabel(requestedLabel);
-    const supportsDiskEncryption = catalogRegion.capabilities.includes("Disk Encryption");
-    const createPayload: LinodeCreateInstanceRequest = {
+    const shared = {
         region,
         type: typeId,
-        image: imageId,
         label,
-        root_pass: rootPass,
         backups_enabled: backupsEnabled,
         tags: ["panel", `owner:${user.id}`],
+        disk_encryption: supportsDiskEncryption ? (diskEncryption ? "enabled" : "disabled") : undefined,
+    } satisfies Omit<LinodeCreateInstanceRequest, "image" | "root_pass">;
+    const createPayload = backup ? { ...shared, backup_id: backup.backup_id } : {
+        ...shared,
+        image: imageId!,
+        root_pass: rootPass!,
+        ...(userData ? { metadata: { user_data: Buffer.from(userData, "utf8").toString("base64") } } : {}),
         ...(authorizedKeys.length > 0 ? { authorized_keys: authorizedKeys } : {}),
-        ...(supportsDiskEncryption
-            ? { disk_encryption: diskEncryption ? "enabled" : "disabled" }
-            : {}),
     };
 
     let instance: LinodeInstance;
@@ -273,6 +316,13 @@ export async function handleLinodeCreate({
         instance = await LinodeClient.post<LinodeInstance>("/linode/instances", createPayload);
     } catch (e) {
         await releaseProvision(reservation);
+        // Never echo provider errors containing initialization data.
+        if (backup && (e as LinodeError).code === "INVALID") {
+            return Response.json({ ok: false, error: "Unable to restore this backup. Refresh the restore points and check the destination plan." }, { status: 409 });
+        }
+        if (userData && (e as LinodeError).code === "INVALID") {
+            return Response.json({ ok: false, error: "Review your cloud-init data and server settings, then try again." }, { status: 400 });
+        }
         return mapLinodeErrorToResponse(e as LinodeError);
     }
 
@@ -281,14 +331,17 @@ export async function handleLinodeCreate({
     const linodeDetails = {
         type: typeId,
         class: plan.class,
-        image: imageId,
+        image: image.id,
+        ...(backup ? { restored_from_server_id: backup.server_id } : {}),
         image_label: image.label,
         region,
         region_label: catalogRegion.label,
         ipv6: instance.ipv6,
+        has_user_data: Boolean(userData),
         backups_enabled: backupsEnabled,
         disk_encryption: supportsDiskEncryption ? diskEncryption : false,
         backups_hourly_usd: backupsHourly || null,
+        backups_plan_type: backupsEnabled ? typeId : null,
         list_hourly_usd: price.listHourlyUSD,
     };
 
@@ -334,6 +387,7 @@ export async function handleLinodeCreate({
         if (insertErr) throw new Error(insertErr.message);
         reservationId = (inserted as { id?: number })?.id ?? null;
         billingServiceId = (inserted as { billing_service_id?: string })?.billing_service_id ?? null;
+        if (reservationId == null) throw new Error("Missing server identity.");
     } catch (e) {
         // Orphan prevention: the instance exists but we can't track it — remove it.
         console.error("[Linode Create] DB reservation failed:", e instanceof Error ? e.message : e);
@@ -367,7 +421,8 @@ export async function handleLinodeCreate({
                     },
                     ...(extra ?? {}),
                 })
-                .eq("id", serverId);
+                .eq("id", serverId)
+                .eq("status", "provisioning");
         } catch {
             /* realtime progress is best-effort */
         }
@@ -375,12 +430,17 @@ export async function handleLinodeCreate({
 
     // ── Background: poll to running, then settle billing ────────────────────
     after(async () => {
+        let settled = false;
+        let liveIp = ipPrimary;
         try {
             const poll = await pollLinodeInstance(instance.id, {
                 until: new Set(["running"]),
-                timeoutMs: PROVISION_TIMEOUT_MS,
+                // Large backups can take considerably longer than image deploys.
+                timeoutMs: backup ? 60 * 60_000 : PROVISION_TIMEOUT_MS,
                 onTick: async (i) => {
-                    if (i.status === "provisioning") {
+                    if (backup && (i.status === "restoring" || i.status === "provisioning")) {
+                        await updateStage("restoring", 45, "Restoring your backup...");
+                    } else if (i.status === "provisioning") {
                         await updateStage("provisioning", 45, "Deploying the image...");
                     } else if (i.status === "booting") {
                         await updateStage("booting", 80, "Booting your server...");
@@ -388,178 +448,134 @@ export async function handleLinodeCreate({
                 },
             });
 
-            if (!poll.ok) {
-                const reason = poll.gone
-                    ? "The server disappeared upstream during provisioning."
-                    : poll.timedOut
-                        ? "Provisioning timed out."
-                        : "Provisioning failed upstream.";
-                // Best-effort teardown so a half-created instance can't idle-bill us.
-                await deleteLinodeInstance(instance.id).catch(() => {});
-                if (serverId != null) {
-                    await supabase
-                        .from("servers")
-                        .update({
-                            status: "failed",
-                            details: {
-                                linode: linodeDetails,
-                                provisioning: {
-                                    stage: "failed",
-                                    progress: 0,
-                                    message: reason,
-                                    started_at: provisioningStarted,
-                                    failed_at: new Date().toISOString(),
-                                },
-                            },
-                        })
-                        .eq("id", serverId);
+            if (!poll.ok || !poll.instance) {
+                throw new Error(poll.timedOut ? "Provisioning timed out." : "Provisioning did not complete.");
+            }
+
+            // Register the actual hourly meter before telling the customer the
+            // VM is ready. A failed registration must leave the hold refundable.
+            const live = poll.instance;
+            if (serverId == null || !billingServiceId) {
+                throw new Error("Provisioning record has no billing identity.");
+            }
+            liveIp = live.ipv4?.[0] ?? ipPrimary;
+            const { data: pending, error: pendingError } = await supabase
+                .from("servers")
+                .update({ ip: liveIp })
+                .eq("id", serverId)
+                .eq("status", "provisioning")
+                .select("id")
+                .maybeSingle();
+            if (pendingError || !pending) {
+                throw new Error("Could not verify the pending deployment.");
+            }
+            await settleProvision({
+                reservation,
+                initialCost: 0,
+                hourlyRate: hourlyCost,
+                serviceId: billingServiceId,
+                serviceType: "compute",
+                requireMeter: true,
+                planKey: normalizePlanKey(`${LINODE_PLAN_SLUG_PREFIX}${typeId}`),
+                addActive: BillingCredits.addActiveCompute,
+            });
+            settled = true;
+            const { data: running, error: runningError } = await supabase
+                .from("servers")
+                .update({
+                    status: "running",
+                    details: {
+                        linode: { ...linodeDetails, ipv6: live.ipv6 },
+                        provisioning: {
+                            stage: "complete",
+                            progress: 100,
+                            message: "Server is ready.",
+                            started_at: provisioningStarted,
+                            completed_at: new Date().toISOString(),
+                        },
+                    },
+                })
+                .eq("id", serverId)
+                .eq("status", "provisioning")
+                .select("id")
+                .maybeSingle();
+            if (runningError || !running) {
+                // A timed-out write may actually have committed. Verify before
+                // treating this as a failure or sending a readiness notification.
+                const { data, error } = await supabase.from("servers")
+                    .select("status").eq("id", serverId).maybeSingle();
+                if (error || data?.status !== "running") {
+                    throw new Error("Unable to finalize the server record.");
                 }
+            }
+        } catch (error) {
+            console.error("[VM Create] Provisioning failed", serverId, error instanceof Error ? error.message : "Unknown error");
+            // A settled VM may be live even when the final database write
+            // timed out. Keep the mapping and meter for operator recovery.
+            if (settled) {
+                await updateStage("verifying", 95, "Server state needs verification. Contact support before retrying.");
                 await sendServiceEventEmail({
-                    userEmail: user.email,
-                    serviceType: "Virtual Server",
-                    serviceName: label,
-                    event: "failed",
-                    errorMessage: reason,
+                    userEmail: user.email, serviceType: "Virtual Server", serviceName: label,
+                    event: "failed", errorMessage: "We could not confirm the final server status. Contact support before retrying.",
                     actionPath: "/dashboard/services/compute/vps",
                 });
-                try {
-                    await NotificationService.create(
-                        createServiceNotification({
-                            userId: user.id,
-                            serviceType: "compute",
-                            action: "failed",
-                            serviceName: label,
-                            serviceId: serverId != null ? String(serverId) : undefined,
-                            error: reason,
-                        })
-                    );
-                } catch {}
-                await releaseProvision(reservation);
                 return;
             }
-
-            const live = poll.instance!;
-            const liveIp = live.ipv4?.[0] ?? ipPrimary;
-            if (serverId != null) {
-                await supabase
-                    .from("servers")
-                    .update({
-                        status: "running",
-                        ip: liveIp,
-                        details: {
-                            linode: { ...linodeDetails, ipv6: live.ipv6 },
-                            provisioning: {
-                                stage: "complete",
-                                progress: 100,
-                                message: "Server is ready!",
-                                started_at: provisioningStarted,
-                                completed_at: new Date().toISOString(),
-                            },
-                        },
-                    })
-                    .eq("id", serverId);
-            }
-
-            await sendServiceEventEmail({
-                userEmail: user.email,
-                serviceType: "Virtual Server",
-                serviceName: label,
-                event: "ready",
-                items: [
-                    { label: "Region", value: catalogRegion.label },
-                    { label: "IP address", value: String(liveIp ?? "pending") },
-                    { label: "Operating system", value: image.label },
-                    {
-                        label: "Specs",
-                        value: `${plan.vcpus} vCPU · ${Math.round(plan.memoryMB / 1024)} GB RAM · ${plan.diskGB} GB disk`,
-                    },
-                ],
-                actionPath: `/dashboard/services/compute/vps/${serverId}`,
-            });
-            try {
-                await NotificationService.create(
-                    createServiceNotification({
-                        userId: user.id,
-                        serviceType: "compute",
-                        action: "created",
-                        serviceName: label,
-                        serviceId: serverId != null ? String(serverId) : undefined,
-                        metadata: { region: catalogRegion.label, ip: liveIp },
-                    })
-                );
-            } catch {}
-
-            // Start metered billing. On failure the server must not run free:
-            // tear it down and refund the hold (mirrors the Proxmox path).
-            if (billingServiceId) {
-                try {
-                    await settleProvision({
-                        reservation: reservationResult.reservation,
-                        initialCost: 0,
-                        hourlyRate: hourlyCost,
-                        serviceId: billingServiceId,
-                        serviceType: "compute",
-                        // The v2 meter is opened inside settleProvision. Only
-                        // the plan key has to be supplied here, because this is
-                        // the one place that knows it. normalizePlanKey strips
-                        // the `linode:` prefix plan_slug carries — the price
-                        // book is keyed by the bare instance_plans slug, and an
-                        // unstripped key would match no price and silently
-                        // never bill.
-                        planKey: normalizePlanKey(`${LINODE_PLAN_SLUG_PREFIX}${typeId}`),
-                        addActive: BillingCredits.addActiveCompute,
-                    });
-                } catch (billingErr) {
-                    console.error(
-                        "[Linode Create] failed to register compute billing meter — tearing down:",
-                        billingErr instanceof Error ? billingErr.message : billingErr
-                    );
-                    if (serverId != null) {
-                        try {
-                            await destroyServer(Number(serverId));
-                        } catch (teardownErr) {
-                            console.error("[Linode Create] teardown after billing failure also failed:", teardownErr);
-                        }
-                    }
-                    await releaseProvision(reservation);
-                }
-            } else {
-                await releaseProvision(reservation);
-            }
-        } catch (e) {
-            const failureMessage = e instanceof Error ? e.message : String(e);
-            console.error("[Linode Create] provisioning failed:", failureMessage);
-            await deleteLinodeInstance(instance.id).catch(() => {});
-            if (serverId != null) {
-                try {
-                    await supabase
-                        .from("servers")
-                        .update({
-                            status: "failed",
-                            details: {
-                                linode: linodeDetails,
-                                provisioning: {
-                                    stage: "failed",
-                                    progress: 0,
-                                    message: failureMessage,
-                                    started_at: provisioningStarted,
-                                    failed_at: new Date().toISOString(),
-                                },
-                            },
-                        })
-                        .eq("id", serverId);
-                } catch {}
+            // destroyServer retains the mapping when upstream cleanup fails.
+            const cleanup = serverId == null
+                ? await deleteLinodeInstance(instance.id).then(() => true, () => false)
+                : await destroyServer(Number(serverId)).then(result => result.success, () => false);
+            await releaseProvision(reservation);
+            if (!cleanup) {
+                console.error("[VM Create] Operator cleanup required for server", serverId);
+                await updateStage("failed", 0, "Deployment could not be confirmed. Contact support before retrying.");
             }
             await sendServiceEventEmail({
                 userEmail: user.email,
                 serviceType: "Virtual Server",
                 serviceName: label,
                 event: "failed",
-                errorMessage: failureMessage,
+                errorMessage: cleanup
+                    ? "We couldn't finish your deployment. Please try again."
+                    : "We couldn't confirm server cleanup. Please contact support before retrying.",
                 actionPath: "/dashboard/services/compute/vps",
             });
-            await releaseProvision(reservation);
+            await NotificationService.create(createServiceNotification({
+                userId: user.id, serviceType: "compute", action: "failed", serviceName: label,
+                serviceId: String(serverId), error: "Server deployment failed. Check the server list for its current status.",
+            })).catch(() => {});
+            return;
         }
+
+        // Notifications are deliberately outside the compensating path.
+        await sendServiceEventEmail({
+            userEmail: user.email,
+            serviceType: "Virtual Server",
+            serviceName: label,
+            event: "ready",
+            items: [
+                { label: "Region", value: catalogRegion.label },
+                { label: "IP address", value: String(liveIp ?? "pending") },
+                { label: "Operating system", value: image.label },
+                {
+                    label: "Specs",
+                    value: `${plan.vcpus} vCPU · ${Math.round(plan.memoryMB / 1024)} GB RAM · ${plan.diskGB} GB disk`,
+                },
+            ],
+            actionPath: `/dashboard/services/compute/vps/${serverId}`,
+        });
+        try {
+            await NotificationService.create(
+                createServiceNotification({
+                    userId: user.id,
+                    serviceType: "compute",
+                    action: "created",
+                    serviceName: label,
+                    serviceId: serverId != null ? String(serverId) : undefined,
+                    metadata: { region: catalogRegion.label, ip: liveIp },
+                })
+            );
+        } catch {}
     });
 
     // ── Immediate response — client tracks progress via Supabase realtime ───
@@ -578,7 +594,7 @@ export async function handleLinodeCreate({
             initialCharge: hourlyCost,
             backupsHourly: backupsHourly || 0,
         },
-        ssh: { username: "root", port: 22 },
+        ssh: backup ? null : { username: "root", port: 22 },
     };
 
     if (idempComplete) {

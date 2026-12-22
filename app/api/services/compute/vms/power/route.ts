@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { createClient, createWorkerClient } from "@/lib/supabase/server";
 import { proxmoxAuth, postForm, getDispatcher, type ProxmoxHost } from "@/lib/proxmox-utils";
 import { limitByUser } from "@/lib/cooldown/userbased";
-import { linodePower } from "@/lib/services/compute/providers/linode/ops";
+import { linodePower } from "@/lib/services/compute/providers/linode/power";
 
 export const dynamic = "force-dynamic";
 
@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
   const supabase = await createWorkerClient();
   const { data: server, error: serverErr } = await supabase
     .from('servers')
-    .select('id, vmid, node, location, owner_id, provider, linode_id')
+    .select('id, vmid, node, location, owner_id, provider, linode_id, status')
     .eq('id', serverId)
     .maybeSingle();
 
@@ -55,18 +55,12 @@ export async function POST(req: NextRequest) {
 
   // Linode-backed servers: power via the Linode API; Proxmox path stays below.
   if (server.provider === 'linode') {
-    try {
-      const result = await linodePower(
-        { id: Number(server.id), linode_id: server.linode_id as number | null, location: server.location as string | null, plan_slug: null },
-        action as 'start' | 'stop' | 'reboot'
-      );
-      await supabase.from('servers').update({ status: result.status }).eq('id', serverId);
-      return Response.json({ ok: true, action, status: result.status });
-    } catch (e) {
-      console.error("[VM Power] Linode action failed:", e instanceof Error ? e.message : e);
-      const actionLabel = action === 'start' ? 'start' : action === 'stop' ? 'shut down' : 'restart';
-      return Response.json({ ok: false, error: `Unable to ${actionLabel} your server. Please try again or contact support.` }, { status: 502 });
-    }
+    const result = await linodePower(
+      supabase, { id: Number(server.id), linode_id: server.linode_id, status: server.status },
+      action as 'start' | 'stop' | 'reboot'
+    );
+    if (!result.ok) return Response.json({ ok: false, error: result.message }, { status: result.httpStatus });
+    return Response.json({ ...result, action }, { status: result.pending ? 202 : 200 });
   }
 
   const vmid = server.vmid as number | undefined;

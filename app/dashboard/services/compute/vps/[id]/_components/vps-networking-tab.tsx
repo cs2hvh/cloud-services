@@ -1,10 +1,10 @@
 'use client';
 
-// Networking tab — matches the dashboard's editorial design:
-// numbered sections, interface cards with 4-col mini-grid, mono labels,
-// brand-blue accent, throughput meters when running.
-
-import { Copy, Plus } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Copy, RefreshCw } from 'lucide-react';
+import { VpsInterfaces } from './vps-interfaces';
+import { NetworkExtras, ReverseDNS } from './vm-controls';
+import type { InstanceNetwork, NetworkAddress } from '@/lib/services/compute/providers/linode/network';
 
 import { type VMMetrics, type VMMetricsHistoryPoint } from '@/hooks/use-vm-metrics';
 
@@ -68,80 +68,102 @@ export function VpsNetworkingTab({
   metrics,
   history,
 }: VpsNetworkingTabProps) {
-  const { user: defaultUser } = getAccessInfo(server.os);
-  const sshCmd = `ssh ${defaultUser}@${server.ip}`;
-  const rdpCmd = `mstsc /v:${server.ip}`;
-  const connectCmd = isRDP ? rdpCmd : sshCmd;
+  const { user: defaultUser } = getAccessInfo(server.os, server.provider);
+  // History is sampled throughput on both providers. Proxmox status fields
+  // are cumulative counters and cannot be compared with the sampled peak.
+  const latest = history.at(-1);
+  const peakIn = Math.max(0, ...history.map(p => p.net_in));
+  const peakOut = Math.max(0, ...history.map(p => p.net_out));
 
-  // Throughput meters
-  const netInHistory = history.map((p) => p.net_in);
-  const netOutHistory = history.map((p) => p.net_out);
-  const peakIn = Math.max(...netInHistory, metrics?.net_in || 1, 1);
-  const peakOut = Math.max(...netOutHistory, metrics?.net_out || 1, 1);
-  const inPct = metrics ? Math.min((metrics.net_in / peakIn) * 100, 100) : 0;
-  const outPct = metrics ? Math.min((metrics.net_out / peakOut) * 100, 100) : 0;
+  const [network, setNetwork] = useState<InstanceNetwork | null>(null);
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const supportsInventory = server.provider === 'linode';
+  useEffect(() => {
+    if (!supportsInventory) return;
+    const controller = new AbortController();
+    setPending(true);
+    setFailed(false);
+    fetch(`/api/services/compute/vms/${server.id}/network`, {
+      cache: 'no-store', signal: controller.signal,
+    }).then(async (response) => {
+      if (!response.ok) throw new Error();
+      const result = await response.json();
+      if (!result.ok || !result.data) throw new Error();
+      if (!controller.signal.aborted) setNetwork(result.data);
+    }).catch(() => {
+      if (!controller.signal.aborted) setFailed(true);
+    }).finally(() => {
+      if (!controller.signal.aborted) setPending(false);
+    });
+    return () => controller.abort();
+  }, [server.id, supportsInventory, revision]);
 
-  // Pseudo-private IP derived from the public for display (real values
-  // come from infra wiring not currently exposed).
-  const privIp = server.ip ? `10.0.${(server.id ?? 0) % 256}.${(server.vmid ?? 1) % 256}` : '—';
-
+  const addresses = network?.addresses;
+  const transfer = network?.transfer_used_bytes;
+  const publicIPs = addresses?.filter(row => row.scope === 'public');
+  const host = publicIPs
+    ? publicIPs.find(row => row.address === server.ip)?.address ?? publicIPs[0]?.address
+    : server.ip;
+  const connectCmd = isRDP ? `mstsc /v:${host}` : `ssh ${defaultUser}@${host}`;
   return (
     <div className="space-y-7">
-      {/* ── 01 · Network interfaces ──────────────────────── */}
-      <section>
+      <section aria-busy={pending}>
         <SectionHead
           num="01"
-          title="Network interfaces"
-          description="Public and private network adapters attached to this server."
-          action={{ label: 'Add interface', icon: <Plus className="h-3 w-3" /> }}
+          title="IP addresses"
+          description={network
+            ? `Last checked ${new Date(network.observed_at).toLocaleString()}`
+            : 'Addresses assigned to this server.'}
+          action={supportsInventory && !pending ? {
+            label: failed ? 'Retry' : 'Refresh',
+            icon: <RefreshCw className="h-3 w-3" />,
+            onClick: () => setRevision(n => n + 1),
+          } : undefined}
         />
-
-        {/* eth0 — public */}
-        <InterfaceCard
-          name="eth0"
-          type="Public"
-          isActive={isRunning}
-          items={[
-            { k: 'IPv4', v: server.ip || '—', copy: server.ip ? () => copyToClipboard(server.ip, 'Public IPv4') : undefined },
-            { k: 'Gateway', v: server.ip ? `${server.ip.split('.').slice(0, 3).join('.')}.1` : '—' },
-            { k: 'Netmask', v: '/24' },
-            { k: 'MTU', v: '1500' },
-          ]}
-        />
-
-        {/* eth1 — private */}
-        <InterfaceCard
-          name="eth1"
-          type="Private"
-          isActive={isRunning}
-          items={[
-            { k: 'IPv4', v: privIp, copy: () => copyToClipboard(privIp, 'Private IPv4') },
-            { k: 'VLAN', v: 'vmbr1' },
-            { k: 'Netmask', v: '/24' },
-            { k: 'MTU', v: '1500' },
-          ]}
-        />
+        {pending && <p role="status" className="mb-3 text-sm text-white/60">Checking network…</p>}
+        {failed && <p role="alert" className="mb-3 text-sm text-amber-200">
+          Network update failed. {network ? 'Showing the last successful check.' : 'Only saved addresses are shown.'}
+        </p>}
+        {addresses === null && <p role="status" className="mb-3 text-sm text-amber-200">
+          Current addresses are unavailable. Only saved addresses are shown.
+        </p>}
+        {addresses ? (
+          addresses.length ? addresses.map(row => (
+            <AddressCard key={`${row.scope}-${row.address}-${row.prefix}`} row={row} copyToClipboard={copyToClipboard}
+              id={server.id} refresh={() => setRevision(n => n + 1)} />
+          )) : <p className="text-sm text-white/60">No assigned addresses were reported.</p>
+        ) : (
+          <div className="flex flex-wrap gap-4 rounded-md border border-white/10 bg-[#111216]">
+            {server.ip && <MetaCell k="Saved IPv4" v={server.ip} mono copyValue={server.ip} onCopy={() => copyToClipboard(server.ip, 'IPv4')} />}
+            {server.details?.linode?.ipv6 && <MetaCell k="Saved IPv6" v={server.details.linode.ipv6} mono />}
+            {!server.ip && !server.details?.linode?.ipv6 && <MetaCell k="Saved IP" v="Unavailable" />}
+          </div>
+        )}
+        {network && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md bg-[#111216] border border-white/10 px-5 py-4">
+            <span className="text-sm text-white/65">Network transfer this month</span>
+            <span className={`${MONO} text-sm text-white`}>{transfer == null ? 'Unavailable' : formatBytes(transfer)}</span>
+          </div>
+        )}
       </section>
 
-      {/* ── 02 · Connection ─────────────────────────────── */}
-      <section>
+      {supportsInventory && <>
+        <VpsInterfaces server={server} />
+        <NetworkExtras server={server} />
+      </>}
+      {host && <section>
         <SectionHead
           num="02"
           title={isRDP ? 'RDP connection' : 'SSH connection'}
-          description="Active protocol, port, and ready-to-paste connect command."
+          description="Default connection settings for this server."
         />
 
         <div className="border border-white/[0.06] bg-[#111216] rounded-[6px] overflow-hidden">
           {/* Header strip */}
           <div className="flex items-center justify-between px-4 py-2.5 bg-[#08090b] border-b border-white/[0.06]">
             <div className={`${MONO} flex items-center gap-2 text-[10px] uppercase tracking-[0.12em] font-semibold text-white/55`}>
-              <span
-                className={`h-2 w-2 rounded-full ${isRunning ? 'animate-pulse' : ''}`}
-                style={{
-                  background: isRunning ? '#4ade80' : '#52525b',
-                  boxShadow: isRunning ? '0 0 6px #4ade80' : 'none',
-                }}
-              />
               {isRDP ? 'Remote Desktop' : 'Secure Shell'}
               <span className="text-white/15 mx-1">·</span>
               <span className="text-white/75">Port {isRDP ? '3389' : '22'}</span>
@@ -150,6 +172,7 @@ export function VpsNetworkingTab({
             </div>
             <button
               type="button"
+              aria-label={isRDP ? 'Copy RDP command' : 'Copy SSH command'}
               onClick={() => copyToClipboard(connectCmd, isRDP ? 'RDP command' : 'SSH command')}
               className={`${MONO} text-[10px] uppercase tracking-[0.06em] font-medium px-2.5 py-1 rounded-[4px] transition-colors`}
               style={{ color: ACCENT }}
@@ -164,7 +187,7 @@ export function VpsNetworkingTab({
           <div className={`${MONO} px-5 py-4 flex items-center gap-2.5 text-[13px]`}>
             <span style={{ color: ACCENT }}>$</span>
             <span className="text-white">{isRDP ? 'mstsc' : 'ssh'}</span>
-            <span className="text-white/55">{isRDP ? `/v:${server.ip}` : `${defaultUser}@${server.ip}`}</span>
+            <span className="text-white/55 break-all">{isRDP ? `/v:${host}` : `${defaultUser}@${host}`}</span>
           </div>
 
           {/* Meta row */}
@@ -175,29 +198,29 @@ export function VpsNetworkingTab({
             <MetaCell k="Region" v={server.displayRegion || server.region || '—'} divider />
           </div>
         </div>
-      </section>
+      </section>}
 
       {/* ── 03 · Throughput (only when running) ──────────── */}
-      {isRunning && metrics && (
+      {isRunning && metrics && latest && (
         <section>
           <SectionHead
             num="03"
-            title="Live throughput"
-            description="Real-time network traffic with rolling peak comparison."
+            title="Network throughput"
+            description="Latest sample compared with the recent peak."
           />
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
             <ThroughputCard
               label="Inbound"
-              value={formatBytes(metrics.net_in)}
+              value={formatBytes(latest.net_in)}
               peak={formatBytes(peakIn)}
-              pct={inPct}
+              pct={peakIn ? latest.net_in / peakIn * 100 : 0}
             />
             <ThroughputCard
               label="Outbound"
-              value={formatBytes(metrics.net_out)}
+              value={formatBytes(latest.net_out)}
               peak={formatBytes(peakOut)}
-              pct={outPct}
+              pct={peakOut ? latest.net_out / peakOut * 100 : 0}
             />
           </div>
         </section>
@@ -208,73 +231,34 @@ export function VpsNetworkingTab({
 
 // ─── Subcomponents ──────────────────────────────────────────────────
 
-function InterfaceCard({
-  name,
-  type,
-  isActive,
-  items,
-}: {
-  name: string;
-  type: 'Public' | 'Private';
-  isActive: boolean;
-  items: Array<{ k: string; v: string; copy?: () => void }>;
-}) {
-  return (
-    <div className="border border-white/[0.06] bg-[#111216] rounded-[6px] px-5 py-4 mb-2">
-      {/* Top row */}
-      <div className="flex items-center justify-between gap-3 pb-3 mb-4 border-b border-white/[0.06]">
-        <div className="flex items-center gap-2.5">
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${isActive ? 'animate-pulse' : ''}`}
-            style={{
-              background: isActive ? '#4ade80' : '#52525b',
-              boxShadow: isActive ? '0 0 6px #4ade80' : 'none',
-            }}
-          />
-          <span className={`${MONO} text-[13px] font-semibold tracking-[-0.005em] text-white`}>
-            {name}
-          </span>
-          <span
-            className={`${MONO} text-[9px] uppercase tracking-[0.12em] font-semibold px-1.5 py-0.5 rounded-[3px] border`}
-            style={
-              type === 'Public'
-                ? { background: 'rgba(0,149,255,0.08)', color: ACCENT, borderColor: 'rgba(0,149,255,0.25)' }
-                : { background: '#1a1c23', color: 'rgba(255,255,255,0.55)', borderColor: 'rgba(255,255,255,0.08)' }
-            }
-          >
-            {type}
-          </span>
-        </div>
-        <span
-          className={`${MONO} text-[10px] uppercase tracking-[0.08em] font-semibold text-white/45 hover:text-white px-2 py-1 rounded-[3px] hover:bg-white/[0.04] cursor-pointer transition-colors`}
-        >
-          Manage
-        </span>
-      </div>
+const SCOPE = {
+  public: 'Public', private: 'Private', vpc: 'VPC', 'link-local': 'Link-local', routed: 'Routed range',
+};
 
-      {/* 4-col mini grid */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        {items.map((item) => (
-          <div key={item.k} className="min-w-0">
-            <div className={`${MONO} text-[9.5px] uppercase tracking-[0.14em] font-semibold text-white/40 mb-1.5`}>
-              {item.k}
-            </div>
-            <div className={`${MONO} flex items-center gap-1.5 text-[12px] text-white truncate`}>
-              <span className="truncate">{item.v}</span>
-              {item.copy && (
-                <button
-                  type="button"
-                  onClick={item.copy}
-                  className="text-white/25 hover:text-[#0095FF] transition-colors shrink-0"
-                  title={`Copy ${item.k}`}
-                >
-                  <Copy className="h-2.5 w-2.5" />
-                </button>
-              )}
-            </div>
-          </div>
-        ))}
+function AddressCard({ row, copyToClipboard, id, refresh }: ServerActions & { row: NetworkAddress; id: number; refresh: () => void }) {
+  const { address, family, scope, gateway, prefix, reverse_dns } = row;
+  const cidr = prefix === null ? address : `${address}/${prefix}`;
+  return (
+    <div className="mb-2 rounded-md border border-white/10 bg-[#111216]">
+      <div className="flex items-center justify-between gap-2 px-5 py-3 border-b border-white/10">
+        <div className="min-w-0">
+          <div className={`${MONO} text-[10px] text-sky-400 uppercase tracking-wider`}>{SCOPE[scope]} · {family}</div>
+          <div className={`${MONO} mt-1 break-all text-[13px] text-white`}>{cidr}</div>
+        </div>
+        <button
+          type="button"
+          aria-label={`Copy ${SCOPE[scope]} ${family} ${address}`}
+          className="inline-flex items-center gap-2 rounded border border-white/15 px-3 py-2 text-xs text-white/75 hover:text-white"
+          onClick={() => copyToClipboard(scope === 'routed' ? cidr : address, family)}
+        >
+          <Copy className="size-3"/> Copy
+        </button>
       </div>
+      <div className="grid sm:grid-cols-2">
+        <MetaCell k="Gateway" v={gateway ?? '—'} mono />
+        <MetaCell k="Custom reverse DNS" v={reverse_dns ?? '—'} mono divider />
+      </div>
+      {scope === 'public' && <ReverseDNS id={id} address={address} value={reverse_dns} refresh={refresh} />}
     </div>
   );
 }
@@ -295,7 +279,7 @@ function MetaCell({
   onCopy?: () => void;
 }) {
   return (
-    <div className={`px-5 py-3 flex flex-col gap-1 ${divider ? 'sm:border-l sm:border-white/[0.06]' : ''}`}>
+    <div className={`px-5 py-3 min-w-0 break-all flex flex-col gap-1 ${divider ? 'sm:border-l sm:border-white/[0.06]' : ''}`}>
       <span className={`${MONO} text-[9.5px] uppercase tracking-[0.14em] font-semibold text-white/40`}>
         {k}
       </span>
@@ -306,7 +290,7 @@ function MetaCell({
             type="button"
             onClick={onCopy}
             className="text-white/25 hover:text-[#0095FF] transition-colors"
-            title="Copy"
+            title={`Copy ${k}`}
           >
             <Copy className="h-2.5 w-2.5" />
           </button>
@@ -333,19 +317,16 @@ function ThroughputCard({
         <span className={`${MONO} text-[10px] uppercase tracking-[0.14em] text-white/45`}>
           {label}
         </span>
-        <span className={`${MONO} inline-flex items-center gap-1.5 text-[9.5px] uppercase tracking-[0.12em] font-semibold text-emerald-300`}>
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" style={{ boxShadow: '0 0 6px #4ade80' }} />
-          Live
-        </span>
+
       </div>
       <div className="flex items-end justify-between gap-3">
         <span
           style={SERIF_STYLE}
           className="text-[28px] leading-none font-bold tabular-nums tracking-[-0.03em] text-white"
         >
-          {value}
+          {value}/s
         </span>
-        <span className={`${MONO} text-[10.5px] text-white/40`}>peak {peak}</span>
+        <span className={`${MONO} text-[10.5px] text-white/40`}>peak {peak}/s</span>
       </div>
       <div className="h-[3px] overflow-hidden bg-white/[0.06] rounded-[2px]">
         <div

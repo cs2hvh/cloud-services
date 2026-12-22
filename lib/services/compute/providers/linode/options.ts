@@ -47,17 +47,30 @@ export interface LinodeComputeOptions {
         label: string;
         country: string;
         diskEncryption: boolean;
+        backups: boolean;
+        metadata: boolean;
+        available: boolean;
     }>;
     images: Array<{
         id: string;
         label: string;
         vendor: string | null;
         deprecated: boolean;
+        sizeMB: number;
     }>;
     plans: LinodePlanWire[];
     /** regionId → typeId → available */
     availability: Record<string, Record<string, boolean>>;
     sshKeys: Array<{ id: string; label: string; fingerprint: string }>;
+    sshKeysUnavailable: boolean;
+    configurations?: Array<{
+        id: number;
+        name: string;
+        region: string | null;
+        type: string | null;
+        image: string | null;
+    }>;
+    configurationsUnavailable?: boolean;
 }
 
 function priceWire(plan: LinodeCatalogPlan, regionId: string): PlanPriceWire {
@@ -74,7 +87,7 @@ export async function getLinodeOptionsResponse(
     supabase: SupabaseClient,
     userId: string
 ): Promise<NextResponse> {
-    const [catalog, deployEnabled, sshKeysRes] = await Promise.all([
+    const [catalog, deployEnabled, sshKeysRes, servers] = await Promise.all([
         getLinodeCatalog(supabase),
         getLinodeDeployEnabled(),
         supabase
@@ -82,6 +95,14 @@ export async function getLinodeOptionsResponse(
             .select("id, label, fingerprint_sha256")
             .eq("user_id", userId)
             .order("created_at", { ascending: false }),
+        // Only catalog choices are reusable. Never return full VM details,
+        // provider IDs, user data, IP assignments or existing credentials.
+        supabase.from("servers")
+            .select("id,name,location,plan_slug,image:details->linode->>image")
+            .eq("owner_id", userId)
+            .eq("provider", "linode")
+            .in("status", ["running", "stopped"])
+            .order("name"),
     ]);
 
     const plans: LinodePlanWire[] = catalog.plans.map((plan) => {
@@ -123,15 +144,31 @@ export async function getLinodeOptionsResponse(
             label: r.label,
             country: r.country,
             diskEncryption: r.capabilities.includes("Disk Encryption"),
+            backups: r.capabilities.includes("Backups"),
+            metadata: r.capabilities.includes("Metadata"),
+            available: r.status === "ok",
         })),
         images: catalog.images.map((i) => ({
             id: i.id,
             label: i.label,
             vendor: i.vendor,
             deprecated: i.deprecated,
+            sizeMB: i.sizeMB,
         })),
         plans,
         availability,
+        configurationsUnavailable: !!servers.error,
+        configurations: (servers.data ?? []).map(server => {
+            const typeId = String(server.plan_slug ?? "").replace(/^linode:/, "");
+            return {
+                id: Number(server.id),
+                name: String(server.name),
+                region: catalog.regions.find(r => r.id === server.location && r.status === "ok")?.id ?? null,
+                type: plans.find(p => p.id === typeId)?.id ?? null,
+                image: catalog.images.find(i => i.id === server.image && !i.deprecated)?.id ?? null,
+            };
+        }),
+        sshKeysUnavailable: !!sshKeysRes.error,
         sshKeys: (sshKeysRes.data ?? []).map((k) => ({
             id: String(k.id),
             label: String(k.label),
@@ -139,5 +176,5 @@ export async function getLinodeOptionsResponse(
         })),
     };
 
-    return NextResponse.json({ ok: true, data: options });
+    return NextResponse.json({ ok: true, data: options }, { headers: { "Cache-Control": "private, no-store" } });
 }

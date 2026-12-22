@@ -1,9 +1,6 @@
 'use client';
 
-// Settings tab — numbered sections matching the editorial design.
-// Server details (read-only metadata), hostname rename, lifecycle
-// toggle preferences (placeholder for future server-side wiring),
-// and danger-zone destroy with name-confirmation.
+// Settings, lifecycle actions and confirmed deletion for the selected server.
 
 import {
   AlertTriangle, Loader2, Pencil, Trash2,
@@ -12,6 +9,10 @@ import { type ServerData } from './types';
 import { VpsResizeSection } from './vps-resize-section';
 import { VpsPasswordResetSection } from './vps-password-reset-section';
 import { LinodeRebuildSection } from './linode-rebuild-section';
+import { VpsDeletionProtection } from './vps-deletion-protection';
+import { ServerPreferences } from './vm-controls';
+import { AccessPanel } from './vm-access-panel';
+import { VpsMobility } from './vps-mobility';
 
 const MONO = 'font-[var(--font-geist-mono),ui-monospace,monospace]';
 const ACCENT = '#0095FF';
@@ -96,6 +97,9 @@ export function VpsSettingsTab({
 
   return (
     <div className="space-y-7">
+      {server.provider === 'linode' && <ServerPreferences server={server} />}
+      {server.provider === 'linode' && <AccessPanel key={server.id} id={server.id} />}
+      {server.provider === 'linode' && <VpsMobility server={server} onRefresh={() => onRefresh?.()} />}
       {/* ── 01 · Server details ──────────────────────────── */}
       <section>
         <SectionHead
@@ -135,8 +139,8 @@ export function VpsSettingsTab({
       <section>
         <SectionHead
           num="02"
-          title="Hostname"
-          description="Name used in the dashboard, console, and logs."
+          title="Server name"
+          description="Rename the server in the dashboard. The guest operating system hostname stays the same."
         />
 
         <div className="border border-white/[0.06] bg-[#111216] rounded-[6px] px-5 py-4">
@@ -144,7 +148,7 @@ export function VpsSettingsTab({
             <div className="space-y-3">
               <div>
                 <label className={`${MONO} block mb-1.5 text-[10px] uppercase tracking-[0.12em] text-white/45`}>
-                  New hostname
+                  New server name
                 </label>
                 <input
                   type="text"
@@ -234,6 +238,8 @@ export function VpsSettingsTab({
         </section>
       )}
 
+      <VpsDeletionProtection server={server} />
+
       {/* ── Danger zone ──────────────────────────────────── */}
       <section>
         <SectionHead
@@ -257,8 +263,8 @@ export function VpsSettingsTab({
             <div className="min-w-0">
               <h4 className="text-[13.5px] font-semibold text-red-200">Destroy this server</h4>
               <p className={`${MONO} mt-1 text-[11px] text-white/50 leading-relaxed`}>
-                Permanently deletes the VM, removes its IP route, and frees all attached resources.
-                Snapshots tied to this server are also discarded.
+                Permanently removes this VM and its local disks. Check any separate volumes before deleting.
+                This also discards backups and snapshots tied to the server.
               </p>
             </div>
           </div>

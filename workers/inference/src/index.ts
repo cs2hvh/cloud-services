@@ -251,6 +251,10 @@ export default {
     if (minuteOfHour % 5 === 0) {
       ctx.waitUntil(runGpuReconcile(env, event));
     }
+    // Keep VM operations independent of the six-hour inventory reconciliation.
+    if (minuteOfHour % 5 === 2) {
+      ctx.waitUntil(runControlPlaneSweep(env, event, "/api/internal/linode/operations", "VM alerts and operation status"));
+    }
     // Six-hourly, matching what docs/LINODE_COMPUTE.md already prescribes.
     if (minuteOfHour === 15 && new Date(event.scheduledTime).getUTCHours() % 6 === 0) {
       ctx.waitUntil(runLinodeReconcile(env, event));

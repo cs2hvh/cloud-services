@@ -359,7 +359,7 @@ const VPSSelect = ({ computeOptions }: { computeOptions: ComputeOptions }) => {
                     className={`${MONO} max-w-xl text-[11.5px] text-white/45 leading-relaxed mb-10`}
                 >
                     Pick an image, choose a region, and we provision compute,
-                    networking, and storage. Per-second billing.
+                    networking, and storage. Hourly billing.
                 </p>
 
                 <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-10 items-start">
@@ -895,7 +895,7 @@ const VPSSelect = ({ computeOptions }: { computeOptions: ComputeOptions }) => {
                                 <p
                                     className={`${MONO} text-center text-[10px] text-white/35 mt-2`}
                                 >
-                                    Per-second billing · cancel anytime
+                                    Hourly billing · stopped servers remain billable
                                 </p>
                             </div>
                         </div>

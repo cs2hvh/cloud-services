@@ -72,7 +72,8 @@ export function useVMMetrics({
       });
 
       if (res.status === 429) {
-        // Rate limited — back off, don't count as error
+        // Keep scheduled retry active without presenting cached samples as fresh.
+        setError('Metrics refresh is rate limited. Please wait before retrying.');
         return;
       }
 

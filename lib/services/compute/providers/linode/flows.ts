@@ -7,10 +7,11 @@
 // Flow functions never build HTTP responses: failures come back as
 // { ok: false, status, message } so each caller renders its own envelope.
 
-import { after } from "next/server";
+import { guardVmFlow, type VmBackground } from "@/lib/services/compute/with-vm-lease";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { createWorkerClient } from "@/lib/supabase/server";
+import { HOURS_IN_MONTH } from "@/lib/pricing/hours";
 import { BillingCredits } from "@/lib/billing/credits";
 import {
     findLinodePlan,
@@ -30,6 +31,7 @@ import {
     linodeTypeIdFromSlug,
     listLinodeBackups,
     restoreLinodeBackup,
+    verifyLinodeRestore,
     startLinodeRebuild,
     startLinodeResize,
     takeLinodeSnapshot,
@@ -91,7 +93,8 @@ export interface LinodeResizeFlowServer {
  * Linode powers the instance off, migrates, and boots it back if it was
  * running — so both running and stopped servers may start a resize.
  */
-export async function startLinodeResizeFlow({
+export const startLinodeResizeFlow = guardVmFlow("resize", resizeInstance);
+async function resizeInstance({
     supabase,
     server,
     userId,
@@ -101,7 +104,7 @@ export async function startLinodeResizeFlow({
     server: LinodeResizeFlowServer;
     userId: string;
     planSlug: string;
-}): Promise<{ ok: true } | LinodeFlowFailure> {
+}, after: VmBackground): Promise<{ ok: true } | LinodeFlowFailure> {
     const serverId = server.id;
     const status = String(server.status);
     if (status !== "running" && status !== "stopped") {
@@ -176,6 +179,10 @@ export async function startLinodeResizeFlow({
                     progress: 10,
                     message: `Resizing to ${resize.plan.label}…`,
                     started_at: startedAt,
+                    resize: {
+                        type: resize.targetTypeId, hourly: resize.newHourlyRate,
+                        monthly: resize.newMonthlyRate, backupsHourly: resize.backupsHourly, plan: resize.plan,
+                    },
                 },
             },
         })
@@ -183,14 +190,16 @@ export async function startLinodeResizeFlow({
 
     after(async () => {
         const svc = await createWorkerClient();
+        let failureMessage = "We couldn't confirm the resize. Contact support to verify your current plan.";
         try {
-            const poll = await waitForLinodeResize(linodeId);
+            const poll = await waitForLinodeResize(linodeId, resize.targetTypeId);
             if (!poll.ok || !poll.instance) {
                 throw new Error(poll.timedOut ? "Resize timed out upstream." : "Resize failed upstream.");
             }
 
             const finalStatus = poll.instance.status === "offline" ? "stopped" : "running";
-            await svc
+            failureMessage = "The resize completed, but we couldn't confirm the plan update in your account. Contact support.";
+            const { data: updated, error: updateError } = await svc
                 .from("servers")
                 .update({
                     status: finalStatus,
@@ -205,7 +214,11 @@ export async function startLinodeResizeFlow({
                             ? "shared"
                             : "dedicated",
                     details: {
-                        linode: { ...linodeDetails, type: resize.targetTypeId, class: resize.plan.class },
+                        linode: {
+                            ...linodeDetails, type: resize.targetTypeId, class: resize.plan.class,
+                            backups_hourly_usd: resize.backupsHourly || null,
+                            backups_plan_type: resize.backupsHourly ? resize.targetTypeId : null,
+                        },
                         provisioning: {
                             stage: "complete",
                             progress: 100,
@@ -215,7 +228,12 @@ export async function startLinodeResizeFlow({
                         },
                     },
                 })
-                .eq("id", serverId);
+                .eq("id", serverId)
+                .select("id")
+                .single();
+            if (updateError || !updated) {
+                throw new Error(updateError?.message ?? "Resize update did not return a server row.");
+            }
 
             if (billingServiceId) {
                 await BillingCredits.rerateActiveCompute({
@@ -235,14 +253,15 @@ export async function startLinodeResizeFlow({
                             provisioning: {
                                 stage: "failed",
                                 progress: 100,
-                                message: "Resize failed. Your server was left unchanged.",
+                                message: failureMessage,
                                 failed_at: new Date().toISOString(),
                             },
                         },
                     })
-                    .eq("id", serverId);
+                    .eq("id", serverId)
+                    .eq("status", "provisioning");
             } catch {
-                /* best-effort rollback */
+                /* best-effort failure reporting */
             }
         }
     });
@@ -267,7 +286,8 @@ export interface LinodeRebuildFlowServer {
  * the chosen image with a new root password (+ optional SSH keys), and boots.
  * Linode-only — Proxmox servers use custom-image reprovisioning instead.
  */
-export async function startLinodeRebuildFlow({
+export const startLinodeRebuildFlow = guardVmFlow("rebuild", rebuildInstance);
+async function rebuildInstance({
     supabase,
     server,
     user,
@@ -283,7 +303,7 @@ export async function startLinodeRebuildFlow({
     rootPass: string;
     sshKeyIds: string[];
     userAgent?: string | null;
-}): Promise<{ ok: true } | LinodeFlowFailure> {
+}, after: VmBackground): Promise<{ ok: true } | LinodeFlowFailure> {
     const serverId = server.id;
 
     if (!imageId) return { ok: false, status: 400, message: "image is required" };
@@ -453,6 +473,28 @@ export interface LinodeBackupsFlowServer {
     billing_service_id: string | null;
 }
 
+async function backupHourlyRate(
+    db: SupabaseClient,
+    server: LinodeBackupsFlowServer,
+): Promise<number | null> {
+    const details = (server.details?.linode ?? {}) as Record<string, unknown>;
+    const type = linodeTypeIdFromSlug(server.plan_slug);
+    if (!type) return null;
+    if (details.backups_enabled === true) {
+        // An enabled add-on is a frozen price component. Reconstructing it
+        // from today's plan would change the amount paid for the VM itself.
+        if (details.backups_plan_type && details.backups_plan_type !== type) return null;
+        const stored = Number(details.backups_hourly_usd);
+        return Number.isFinite(stored) && stored > 0 ? stored : null;
+    }
+    const catalog = await getLinodeCatalog(db);
+    const plan = findLinodePlan(catalog, type);
+    const region = catalog.regions.find(r => r.id === server.location);
+    if (!plan || !region?.capabilities.includes("Backups")) return null;
+    const rate = resolveLinodePlanPrice(plan, region.id).backupsHourlyUSD;
+    return rate !== null && Number.isFinite(rate) && rate > 0 ? rate : null;
+}
+
 export interface LinodeBackupsOverview {
     enabled: boolean;
     backups: LinodeBackupsResponse;
@@ -480,18 +522,13 @@ export async function getLinodeBackupsOverview(
           })
         : { automatic: [], snapshot: { current: null, in_progress: null } };
 
-    // Quote the add-on price so the enable card can show it.
-    const catalog = await getLinodeCatalog(supabase);
-    const typeId = linodeTypeIdFromSlug(server.plan_slug);
-    const plan = typeId ? findLinodePlan(catalog, typeId) : null;
-    const price = plan ? resolveLinodePlanPrice(plan, server.location ?? "") : null;
-
+    const rate = await backupHourlyRate(supabase, server);
     return {
         enabled,
         backups,
         pricing: {
-            hourlyUSD: price?.backupsHourlyUSD ?? null,
-            monthlyUSD: price?.backupsMonthlyUSD ?? null,
+            hourlyUSD: rate,
+            monthlyUSD: rate === null ? null : Number((rate * HOURS_IN_MONTH).toFixed(2)),
         },
     };
 }
@@ -503,10 +540,10 @@ export type LinodeBackupsActionResult =
 /**
  * Execute a backups action (enable | cancel | snapshot | restore).
  *
- * Enabling/cancelling re-freezes the billing meter (plan rate ± backups
- * add-on at today's catalog price), mirroring the resize re-rate semantics.
+ * Only the add-on changes. The customer's stored base rate stays frozen.
  */
-export async function runLinodeBackupsAction({
+export const runLinodeBackupsAction = guardVmFlow("backups", changeBackups);
+async function changeBackups({
     supabase,
     server,
     user,
@@ -524,7 +561,7 @@ export async function runLinodeBackupsAction({
     backupId?: number;
     overwrite?: boolean;
     userAgent?: string | null;
-}): Promise<LinodeBackupsActionResult> {
+}, after: VmBackground): Promise<LinodeBackupsActionResult> {
     const serverId = server.id;
     const row = {
         id: server.id,
@@ -532,37 +569,16 @@ export async function runLinodeBackupsAction({
         location: server.location,
         plan_slug: server.plan_slug,
     };
-    const linodeDetails = (server.details?.linode ?? {}) as Record<string, unknown>;
-
-    /** Re-freeze the meter to plan ± backups add-on at today's catalog price. */
-    const rerate = async (backupsEnabled: boolean): Promise<number | null> => {
-        const catalog = await getLinodeCatalog(supabase);
-        const typeId = linodeTypeIdFromSlug(server.plan_slug);
-        const plan = typeId ? findLinodePlan(catalog, typeId) : null;
-        if (!plan) return null;
-        const price = resolveLinodePlanPrice(plan, server.location ?? "");
-        const newHourly = Number(
-            (price.hourlyUSD + (backupsEnabled ? price.backupsHourlyUSD ?? 0 : 0)).toFixed(5)
-        );
-        await supabase
-            .from("servers")
-            .update({
-                hourly_cost: newHourly,
-                monthly_cost: Number((newHourly * 720).toFixed(2)),
-                details: {
-                    ...(server.details ?? {}),
-                    linode: { ...linodeDetails, backups_enabled: backupsEnabled },
-                },
-            })
-            .eq("id", serverId);
-        if (server.billing_service_id) {
-            await BillingCredits.rerateActiveCompute({
-                serviceId: server.billing_service_id,
-                hourlyRate: newHourly,
-            }).catch((e) => console.error("[VM Backups] re-rate failed:", e));
-        }
-        return newHourly;
-    };
+    const { data: current, error: lookupError } = await supabase.from("servers")
+        .select("status, hourly_cost, plan_slug, location, billing_service_id, details")
+        .eq("id", serverId).eq("owner_id", user.id).eq("provider", "linode")
+        .eq("linode_id", server.linode_id).maybeSingle();
+    if (lookupError) return { ok: false, status: 503, message: "Could not verify server details." };
+    if (!current || !server.linode_id || !["running", "stopped"].includes(current.status) ||
+        current.plan_slug !== server.plan_slug || current.location !== server.location) {
+        return { ok: false, status: 409, message: "The server is unavailable or has changed. Refresh before trying again." };
+    }
+    const linodeDetails = (current.details?.linode ?? {}) as Record<string, unknown>;
 
     const audit = (operation: string, metadata?: Record<string, unknown>) =>
         AuditLogService.create({
@@ -578,36 +594,65 @@ export async function runLinodeBackupsAction({
         }).catch(() => {});
 
     try {
-        if (action === "enable") {
-            if (linodeDetails.backups_enabled === true) {
-                return { ok: false, status: 400, message: "Backups are already enabled." };
+        if (action === "enable" || action === "cancel") {
+            const enabling = action === "enable";
+            if ((linodeDetails.backups_enabled === true) === enabling) {
+                return { ok: false, status: 409, message: enabling ? "Backups are already enabled." : "Backups are not enabled." };
             }
-            await enableLinodeBackups(row);
-            const newHourly = await rerate(true);
-            audit("backups.enable");
+            const addOn = await backupHourlyRate(supabase, { ...server, details: current.details });
+            const oldRate = Number(current.hourly_cost);
+            const newHourly = Number((oldRate + (enabling ? 1 : -1) * (addOn ?? 0)).toFixed(5));
+            if (!addOn || !Number.isFinite(oldRate) || oldRate <= 0 || newHourly <= 0 ||
+                !current.billing_service_id) {
+                return { ok: false, status: 409, message: "Unable to verify the backup rate. Contact support before changing this subscription." };
+            }
+            if (enabling && !await BillingCredits.hasSufficientBalance(user.id, newHourly)) {
+                return { ok: false, status: 402, message: `You need at least $${newHourly.toFixed(5)} to enable backups.` };
+            }
+            if (enabling) await enableLinodeBackups(row);
+            else await cancelLinodeBackups(row);
+
+            const update = await supabase.from("servers").update({
+                hourly_cost: newHourly,
+                monthly_cost: Number((newHourly * HOURS_IN_MONTH).toFixed(2)),
+                details: {
+                    ...current.details,
+                    linode: {
+                        ...linodeDetails,
+                        backups_enabled: enabling,
+                        backups_hourly_usd: enabling ? addOn : null,
+                        backups_plan_type: enabling ? linodeTypeIdFromSlug(server.plan_slug) : null,
+                    },
+                },
+            }).eq("id", serverId).eq("owner_id", user.id).eq("linode_id", server.linode_id)
+                .eq("hourly_cost", current.hourly_cost).eq("plan_slug", current.plan_slug)
+                .select("id").maybeSingle();
+            if (update.error || !update.data) {
+                await audit("backups.reconciliation_required", { enabled: enabling, addOn, newHourly });
+                return { ok: false, status: 502, message: "The backup service changed, but the billing update could not be confirmed. Contact support before retrying." };
+            }
+            // The v2 sweep reads the saved hourly_cost. Preserve the legacy
+            // active_compute rate for readers still using that projection.
+            await BillingCredits.rerateActiveCompute({
+                serviceId: current.billing_service_id,
+                hourlyRate: newHourly,
+            }).catch(e => console.error("[VM Backups] legacy rate update failed:", e));
+            await audit(enabling ? "backups.enable" : "backups.cancel", { addOn, newHourly });
             try {
                 await NotificationService.create(
                     createServiceNotification({
-                        userId: user.id,
-                        serviceType: "compute",
-                        action: "updated",
+                        userId: user.id, serviceType: "compute", action: "updated",
                         serviceName: String(server.name ?? `Server #${serverId}`),
                         serviceId: String(serverId),
-                        metadata: { operation: "backups_enabled" },
+                        metadata: { operation: enabling ? "backups_enabled" : "backups_cancelled" },
                     })
                 );
             } catch {}
-            return { ok: true, status: 200, data: { enabled: true, hourlyUSD: newHourly } };
+            return { ok: true, status: 200, data: { enabled: enabling, hourlyUSD: newHourly } };
         }
 
-        if (action === "cancel") {
-            if (linodeDetails.backups_enabled !== true) {
-                return { ok: false, status: 400, message: "Backups are not enabled." };
-            }
-            await cancelLinodeBackups(row);
-            const newHourly = await rerate(false);
-            audit("backups.cancel");
-            return { ok: true, status: 200, data: { enabled: false, hourlyUSD: newHourly } };
+        if (linodeDetails.backups_enabled !== true) {
+            return { ok: false, status: 409, message: "Backups are not enabled." };
         }
 
         if (action === "snapshot") {
@@ -621,112 +666,98 @@ export async function runLinodeBackupsAction({
             return { ok: true, status: 200, data: { snapshot: snapshotLabel } };
         }
 
-        // restore
         const backupId = Number(rawBackupId);
-        if (!backupId || isNaN(backupId)) {
-            return { ok: false, status: 400, message: "backupId is required" };
+        if (!Number.isSafeInteger(backupId) || backupId <= 0) {
+            return { ok: false, status: 400, message: "A valid backup ID is required." };
         }
-        const overwriteFinal = overwrite !== false; // default true (restore in place)
-        await restoreLinodeBackup(row, backupId, overwriteFinal);
-        audit("backups.restore", { backupId, overwrite: overwriteFinal });
-
-        // A restore takes the disk offline for minutes and leaves the instance
-        // powered OFF. Without this the row keeps its pre-restore status, so
-        // the dashboard shows "running" over a stopped server and the realtime
-        // channel has nothing to broadcast. Mirror the resize/rebuild idiom:
-        // park the row in `provisioning`, then reconcile the real status.
+        if (!await verifyLinodeRestore(row, backupId, user.id)) {
+            return { ok: false, status: 409, message: "That restore point is unavailable or the server is busy. Refresh before trying again." };
+        }
+        const overwriteFinal = overwrite !== false;
         const restoreLinodeId = server.linode_id;
-        // Park the row in `provisioning` ONLY when there is an instance to poll.
-        // Without an id the background reconcile below never runs, so setting
-        // it anyway would strand the row in `provisioning` with nothing left to
-        // move it out. (restoreLinodeBackup above already requires the id, so
-        // this is belt-and-braces rather than a reachable path.)
-        const restoreStartedAt = new Date().toISOString();
-        if (restoreLinodeId) {
-            await supabase
-                .from("servers")
-                .update({
-                    status: "provisioning",
+        const started = new Date().toISOString();
+        const restoringDetails = {
+            ...current.details,
+            provisioning: {
+                stage: "restoring", progress: 10, message: "Restoring your backup…", started_at: started,
+                backup_id: backupId,
+            },
+        };
+        // Claim the operation before sending a destructive request. A second
+        // concurrent request can't claim a VM that is already provisioning.
+        const claim = await supabase.from("servers")
+            .update({ status: "provisioning", details: restoringDetails })
+            .eq("id", serverId).eq("linode_id", restoreLinodeId).eq("owner_id", user.id)
+            .eq("status", current.status).select("id").maybeSingle();
+        if (claim.error || !claim.data) {
+            return { ok: false, status: 409, message: "The server is busy. Refresh and check its state." };
+        }
+
+        const record = async (db: SupabaseClient, changes: Record<string, unknown>) => {
+            const saved = await db.from("servers").update(changes)
+                .eq("id", serverId).eq("linode_id", restoreLinodeId).eq("owner_id", user.id)
+                .eq("status", "provisioning").eq("details->provisioning->>started_at", started)
+                .select("id").maybeSingle();
+            return !saved.error && !!saved.data;
+        };
+        const uncertain = {
+            details: { ...restoringDetails, provisioning: {
+                ...restoringDetails.provisioning, stage: "verifying",
+                message: "Restore status is unconfirmed. Contact support before retrying.",
+            } },
+        };
+        try {
+            await restoreLinodeBackup(row, backupId, overwriteFinal);
+        } catch (e) {
+            const status = (e as LinodeError).status;
+            // A timeout or server error can follow an accepted job. Never
+            // invite an immediate retry when the outcome is unknown.
+            if (status && status >= 400 && status < 500 && status !== 408) {
+                await record(supabase, { status: current.status, details: current.details });
+                throw e;
+            }
+            await record(supabase, uncertain);
+            await audit("backups.restore_unconfirmed", { backupId });
+            return { ok: false, status: 502, message: uncertain.details.provisioning.message };
+        }
+        await audit("backups.restore", { backupId, overwrite: overwriteFinal });
+        after(async () => {
+            const svc = await createWorkerClient();
+            try {
+                const poll = await waitForLinodeRestore(restoreLinodeId);
+                if (!poll.ok || !poll.instance) {
+                    await record(svc, uncertain);
+                    await audit("backups.restore_unconfirmed", { backupId });
+                    return;
+                }
+                const finalStatus = poll.instance.status === "running" ? "running" : "stopped";
+                const persisted = await record(svc, {
+                    status: finalStatus,
                     details: {
-                        linode: linodeDetails,
+                        ...restoringDetails,
                         provisioning: {
-                            stage: "restoring",
-                            progress: 10,
-                            message: "Restoring your backup…",
-                            started_at: restoreStartedAt,
+                            stage: "complete", progress: 100, started_at: started,
+                            completed_at: new Date().toISOString(),
+                            message: finalStatus === "stopped"
+                                ? "Backup restored. Start the server when you're ready." : "Backup restored.",
                         },
                     },
-                })
-                .eq("id", serverId);
-
-            after(async () => {
-                const svc = await createWorkerClient();
-                try {
-                    const poll = await waitForLinodeRestore(restoreLinodeId);
-                    if (!poll.ok || !poll.instance) {
-                        throw new Error(
-                            poll.timedOut ? "Restore timed out upstream." : "Restore failed upstream."
-                        );
-                    }
-                    // Linode leaves the instance off after a restore; surface
-                    // that honestly so the customer knows to start it.
-                    const finalStatus = poll.instance.status === "running" ? "running" : "stopped";
-                    await svc
-                        .from("servers")
-                        .update({
-                            status: finalStatus,
-                            details: {
-                                linode: linodeDetails,
-                                provisioning: {
-                                    stage: "complete",
-                                    progress: 100,
-                                    message:
-                                        finalStatus === "stopped"
-                                            ? "Backup restored — start the server when you're ready."
-                                            : "Backup restored.",
-                                    started_at: restoreStartedAt,
-                                    completed_at: new Date().toISOString(),
-                                },
-                            },
-                        })
-                        .eq("id", serverId);
-                } catch (e) {
-                    console.error(
-                        "[Linode Restore] post-restore sync failed for server",
-                        serverId,
-                        e instanceof Error ? e.message : e
-                    );
-                    await svc
-                        .from("servers")
-                        .update({
-                            status: "error",
-                            details: {
-                                linode: linodeDetails,
-                                provisioning: {
-                                    stage: "failed",
-                                    progress: 0,
-                                    message: "Restore did not complete. Contact support.",
-                                    started_at: restoreStartedAt,
-                                    failed_at: new Date().toISOString(),
-                                },
-                            },
-                        })
-                        .eq("id", serverId);
+                });
+                if (!persisted) {
+                    console.error("[VM Restore] Could not confirm status update", serverId);
+                    return;
                 }
-            });
-        }
-        try {
-            await NotificationService.create(
-                createServiceNotification({
-                    userId: user.id,
-                    serviceType: "compute",
-                    action: "updated",
+                await NotificationService.create(createServiceNotification({
+                    userId: user.id, serviceType: "compute", action: "updated",
                     serviceName: String(server.name ?? `Server #${serverId}`),
                     serviceId: String(serverId),
                     metadata: { operation: "backup_restored", backupId },
-                })
-            );
-        } catch {}
+                }));
+            } catch (e) {
+                console.error("[VM Restore] Post-restore sync failed", serverId, e instanceof Error ? e.message : e);
+                await record(svc, uncertain);
+            }
+        });
         return { ok: true, status: 202, data: { restoring: true } };
     } catch (e) {
         return mapLinodeFlowError(e, "Backup operation failed");
