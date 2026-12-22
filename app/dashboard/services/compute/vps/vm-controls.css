@@ -2,6 +2,16 @@
    form association, validation, keyboard support and mobile pickers. */
 .vm-workspace {
   color-scheme: dark;
+  --radius: 5px;
+  --radius-lg: var(--radius);
+  --radius-md: 3px;
+  --radius-sm: 2px;
+}
+
+/* Keep large panels as square as the table inside them. The shared theme
+   normally adds four pixels to the base radius for rounded-xl. */
+.vm-workspace :is(.rounded-xl, .rounded-\[8px\], .rounded-\[6px\]) {
+  border-radius: var(--radius);
 }
 
 .vm-workspace select,
@@ -70,7 +80,7 @@
     color: #f4f5f8;
     background: #181b20;
     border: 1px solid #383e49;
-    border-radius: 10px;
+    border-radius: var(--radius);
     padding: 5px;
     margin-block: 5px;
     max-height: min(55vh, 22rem);
@@ -83,7 +93,7 @@
     font: inherit;
     padding: 9px 12px;
     min-height: 36px;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     gap: 12px;
   }
 
@@ -111,13 +121,14 @@
   background: #171a20;
   border: 1px solid #383e49;
   color: #f4f5f8;
-  border-radius: 10px;
+  border-radius: 5px;
   max-height: min(22rem, var(--radix-select-content-available-height));
   max-width: calc(100vw - 20px);
   box-shadow: 0 16px 44px #0008, 0 3px 9px #0004;
 }
 .vm-picker [data-slot="select-item"] {
   padding-block: 9px;
+  border-radius: 3px;
 }
 .vm-picker [data-slot="select-item"][data-state="checked"] {
   color: #a5e4ff;
