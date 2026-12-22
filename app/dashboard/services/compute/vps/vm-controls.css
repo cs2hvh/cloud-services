@@ -1,0 +1,139 @@
+/* Limit the dark form palette to VM screens. Native controls keep their
+   form association, validation, keyboard support and mobile pickers. */
+.vm-workspace {
+  color-scheme: dark;
+}
+
+.vm-workspace select,
+.vm-workspace [data-slot="select-trigger"] {
+  color-scheme: dark;
+  background-color: #1a1c21;
+  border-color: #34373f;
+  color: #f4f5f8;
+  cursor: pointer;
+}
+
+.vm-workspace select:disabled,
+.vm-workspace [data-slot="select-trigger"]:disabled {
+  cursor: not-allowed;
+  color: #9198a6;
+}
+
+.vm-workspace select:enabled:hover,
+.vm-workspace [data-slot="select-trigger"]:enabled:hover {
+  border-color: #525a69;
+  background-color: #20242a;
+}
+
+.vm-workspace select:focus-visible,
+.vm-workspace [data-slot="select-trigger"]:focus-visible,
+.vm-workspace [data-slot="select-trigger"][data-state="open"] {
+  border-color: #38bdf8;
+  outline: 2px solid #38bdf838;
+  outline-offset: 1px;
+}
+
+.vm-workspace select option,
+.vm-workspace select optgroup {
+  background: #181b20;
+  color: #e5e7eb;
+}
+
+.vm-workspace select option:disabled {
+  color: #939bad;
+}
+
+/* Customizable selects use the top layer, even inside a modal. */
+@supports (appearance: base-select) {
+  .vm-workspace select:not([multiple], [size]),
+  .vm-workspace select:not([multiple], [size])::picker(select) {
+    appearance: base-select;
+  }
+
+  .vm-workspace select::picker-icon {
+    color: #a9b3c3;
+    margin-inline-start: 0.65rem;
+    font-size: 11px;
+  }
+
+  .vm-workspace select.appearance-none::picker-icon {
+    display: none;
+  }
+
+  .vm-workspace select:open::picker-icon {
+    transform: rotate(180deg);
+    color: #7dd3fc;
+  }
+
+  .vm-workspace select::picker(select) {
+    color-scheme: dark;
+    color: #f4f5f8;
+    background: #181b20;
+    border: 1px solid #383e49;
+    border-radius: 10px;
+    padding: 5px;
+    margin-block: 5px;
+    max-height: min(55vh, 22rem);
+    max-width: calc(100vw - 20px);
+    box-shadow: 0 16px 44px #0008, 0 3px 9px #0004;
+    scrollbar-color: #4b5563 #181b20;
+  }
+
+  .vm-workspace select option {
+    font: inherit;
+    padding: 9px 12px;
+    min-height: 36px;
+    border-radius: 6px;
+    gap: 12px;
+  }
+
+  .vm-workspace select option::checkmark {
+    order: 1;
+    margin-inline-start: auto;
+    color: #7dd3fc;
+  }
+
+  .vm-workspace select option:checked {
+    color: #a5e4ff;
+    background: #103345;
+  }
+
+  .vm-workspace select option:enabled:is(:hover, :focus-visible) {
+    background: #29303a;
+    color: white;
+    outline: none;
+  }
+}
+
+/* Radix renders its listboxes outside the form in a portal. */
+.vm-picker[data-slot="select-content"] {
+  color-scheme: dark;
+  background: #171a20;
+  border: 1px solid #383e49;
+  color: #f4f5f8;
+  border-radius: 10px;
+  max-height: min(22rem, var(--radix-select-content-available-height));
+  max-width: calc(100vw - 20px);
+  box-shadow: 0 16px 44px #0008, 0 3px 9px #0004;
+}
+.vm-picker [data-slot="select-item"] {
+  padding-block: 9px;
+}
+.vm-picker [data-slot="select-item"][data-state="checked"] {
+  color: #a5e4ff;
+  background: #103345;
+}
+.vm-picker [data-slot="select-item"][data-highlighted] {
+  background: #29303a;
+  color: white;
+}
+.vm-picker [data-slot="select-item"][data-disabled] {
+  opacity: .52;
+}
+
+@media (forced-colors: active) {
+  .vm-workspace select:focus-visible,
+  .vm-picker [data-slot="select-item"][data-highlighted] {
+    outline: 2px solid Highlight;
+  }
+}

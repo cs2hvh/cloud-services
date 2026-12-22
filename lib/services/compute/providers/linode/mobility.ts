@@ -16,6 +16,7 @@ const REVIEW_MS = 2 * 60 * 60_000;
 type State = "submitting" | "observing" | "review" | "failed" | "completed";
 export interface MobilityRecord {
   id: string; server_id: number; owner_id: string; provider_id: number; action: Action; state: State;
+  transition_token: string | null;
   target: Target; source_ip: string; target_provider_id: number | null; target_server_id: number | null;
   target_label: string | null; requested_label: string | null; created_at: string; layout: string[];
   source_type: string; source_region: string;
@@ -87,10 +88,15 @@ async function audit(row: MobilityRecord) {
 }
 
 async function record(db: SupabaseClient, op: MobilityRecord, state: State, result: Record<string, unknown> = {}) {
-  const { data, error } = await db.rpc("record_vm_mobility", { p_id: op.id, p_state: state, p_result: result });
+  const token = randomUUID();
+  const { data, error } = await db.rpc("record_vm_mobility", {
+    p_id: op.id, p_state: state, p_result: { ...result, transition_token: token },
+  });
   const next = (Array.isArray(data) ? data[0] : data) as MobilityRecord | undefined;
   if (error || !next) throw new MobilityError(503, UNAVAILABLE);
-  if (next.state !== op.state && next.state !== "observing") await audit(next);
+  // Two workers may both have read the previous state. Only the receipt
+  // returned under the SQL row lock can identify who completed the change.
+  if (next.transition_token === token && next.state !== "observing") await audit(next);
   return next;
 }
 
@@ -205,7 +211,8 @@ async function verifiedResult(op: MobilityRecord) {
       vm.specs.memory !== op.target.memoryMB || vm.specs.vcpus !== op.target.vcpus) return null;
   const resources = await inspectAttachments(vm);
   if (resources.layout.join("/") !== op.layout.join("/") ||
-      ((clone || op.action === "migrate") && resources.ip === op.source_ip)) return null;
+      (op.action === "migrate" && resources.addressRegion !== op.target.region) ||
+      ((clone || op.action === "migrate") && resources.ip === op.source_ip.replace(/\/32$/, ""))) return null;
   return {
     provider_id: vm.id, label: vm.label, ip: resources.ip, ipv6: vm.ipv6,
     region: vm.region, type: vm.type, status: vm.status === "offline" ? "stopped" : "running",

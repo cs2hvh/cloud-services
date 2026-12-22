@@ -334,18 +334,25 @@ registry.registerPath({
     })) }),
   ])) },
 });
+const monthWindow = { month: z.string(), start: z.string(), end_exclusive: z.string() };
+const monthlyTraffic = {
+  time: z.number(), net_in_bytes_per_second: z.number().nonnegative(), net_out_bytes_per_second: z.number().nonnegative(),
+};
 registry.registerPath({
   method: 'get', path: '/api/v1/compute/instances/{instanceId}/metrics-history',
   tags: ['Compute'], security: [{ bearerAuth: [] }], summary: 'Read historical instance measurements',
-  description: 'Request a previous UTC month within the server lifetime and monitoring retention period. CPU totals can exceed 100% on multi-core servers. Timestamps are Unix seconds. Traffic rates are measured in bytes per second.',
+  description: 'Request a completed UTC month within the server lifetime and monitoring retention period. Each report contains complete samples from one source. Legacy reports omit source and include aggregate CPU (possibly above 100%) and blocks written. When source is monitor, CPU is normalized to 0–100% and disk activity is measured in IOPS. Timestamps are Unix seconds and traffic rates are bytes per second.',
   request: { params: instanceIdParam, query: z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/) }) },
-  responses: { ...vmErrors, 200: describeData('Available observations in this interval', z.object({
-    month: z.string(), start: z.string(), end_exclusive: z.string(),
-    samples: z.array(z.object({
-      time: z.number(), cpu_total_percent: z.number(), net_in_bytes_per_second: z.number(),
-      net_out_bytes_per_second: z.number(), disk_blocks_written: z.number(),
-    })),
-  })) },
+  responses: { ...vmErrors, 200: describeData('Available observations in this interval', z.union([
+    z.object({
+      ...monthWindow,
+      samples: z.array(z.object({ ...monthlyTraffic, cpu_total_percent: z.number().nonnegative(), disk_blocks_written: z.number().nonnegative() })),
+    }).strict(),
+    z.object({
+      ...monthWindow, source: z.literal('monitor'),
+      samples: z.array(z.object({ ...monthlyTraffic, cpu_percent: z.number().min(0).max(100), disk_iops: z.number().nonnegative() })),
+    }).strict(),
+  ])) },
 });
 const register = (method: 'get' | 'post', segment: string, summary: string, description: string,
   response: z.ZodTypeAny, input?: z.ZodTypeAny, accepted?: z.ZodTypeAny) => registry.registerPath({

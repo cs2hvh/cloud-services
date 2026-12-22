@@ -32,8 +32,8 @@ interface Stat {
   live?: boolean;
 }
 
-function sparkline(history: VMMetricsHistoryPoint[], field: 'cpu' | 'net_out' | 'disk_read') {
-  const samples = history.slice(-15).map((point) => point[field]);
+function sparkline(history: VMMetricsHistoryPoint[], field: 'cpu' | 'net_out' | 'disk_read' | 'disk_iops') {
+  const samples = history.slice(-15).map((point) => point[field] ?? NaN);
   if (samples.length < 2 || samples.some((n) => !Number.isFinite(n) || n < 0)) return;
   // CPU has a fixed percent scale. Traffic and I/O use the observed peak.
   const scale = field === 'cpu' ? 100 : Math.max(...samples);
@@ -41,8 +41,8 @@ function sparkline(history: VMMetricsHistoryPoint[], field: 'cpu' | 'net_out' | 
   return samples.map((n) => Math.min(100, (n / scale) * 100));
 }
 
-function byteValue(bytes: number, perSecond = false) {
-  if (!Number.isFinite(bytes) || bytes < 0) return { value: '—' };
+function byteValue(bytes: number | null, perSecond = false) {
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return { value: '—' };
   const [value, unit] = formatBytes(Math.round(bytes)).split(' ');
   return { value, unit: perSecond ? `${unit}/s` : unit };
 }
@@ -61,6 +61,7 @@ export function VpsStatsRow({
   // show known allocations instead of implying that the server is idle.
   const showMetrics = isRunning && metrics && (!isLinode || (metrics.status === 'running' && !!latest));
 
+  const iops = isLinode && metrics && 'disk_iops' in metrics;
   const stats: Stat[] = showMetrics
     ? [
         {
@@ -99,11 +100,12 @@ export function VpsStatsRow({
           sub: { left: latest ? 'Outbound' : 'Outbound total' },
         },
         {
-          label: isLinode ? 'Disk writes' : 'Disk I/O',
+          label: isLinode && !iops ? 'Disk writes' : 'Disk I/O',
           ...(isLinode
-            ? { value: metrics.disk_read.toLocaleString('en-US'), unit: 'blocks' }
+            ? iops ? { value: metrics.disk_iops?.toLocaleString('en-US', { maximumSignificantDigits: 5 }) ?? '—', unit: 'IOPS' }
+              : { value: metrics.disk_read?.toLocaleString('en-US') ?? '—', unit: 'blocks' }
             : byteValue(latest ? latest.disk_read : metrics.disk_read, !!latest)),
-          spark: sparkline(history, 'disk_read'),
+          spark: sparkline(history, iops ? 'disk_iops' : 'disk_read'),
           sub: { left: isLinode ? 'Latest sample' : latest ? 'Read' : 'Read total' },
         },
       ]

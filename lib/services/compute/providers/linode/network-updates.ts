@@ -2,6 +2,7 @@ import { interfaceRows } from "./interfaces";
 import { matchesLink, publicRoute, topology, verifyVpc, vlan } from "./network-links";
 import { allowance, check, NetworkError, objects, owned, positive, raw, read } from "./network-registry";
 import type { Context, Item, Plan, Raw } from "./network-registry";
+import { savedVpcPolicy, verifyVpcPolicy } from "./network-vpc-firewall";
 
 type Selection = { key: string; revision: string };
 type Change = { action: "set_vpc_address"; host: number; current: string }
@@ -58,6 +59,8 @@ async function verified(ctx: Context, link: Item, network: Item) {
   const vpc = details.find(row => row.id === Number(link.provider_ref));
   check(vpc && vpc !== publicNic && matchesLink("vpc_link", vpc, link.meta) &&
     (vpc.firewall_id ?? null) === link.meta.firewall, "The VPC interface, route or firewall assignment changed.");
+  const policy = savedVpcPolicy(link.meta);
+  if (policy) await verifyVpcPolicy(ctx, policy, positive(vpc.id));
   const extra = details.find(row => row !== publicNic && row !== vpc);
   const vlanLink = ctx.items.find(item => item.kind === "vlan");
   check(extra ? vlanLink?.state === "active" && Number(vlanLink.provider_ref) === extra.id &&
@@ -161,6 +164,8 @@ export async function planNetworkEdit(ctx: Context, network: Item, cmd: Change &
       check(current.id === view.vpcId && matchesLink("vpc_link", current, link.meta) &&
         (current.firewall_id ?? null) === link.meta.firewall && secondaryAddress(current, t.legacy) === address,
       "The updated private address could not be verified.");
+      const policy = savedVpcPolicy(link.meta);
+      if (policy) await verifyVpcPolicy(ctx, policy, view.vpcId);
       if (t.legacy) {
         check(cmd.action !== "prefer_public" || t.items[0].primary === true, "Preferred adapter not confirmed.");
       } else {

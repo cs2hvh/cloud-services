@@ -151,6 +151,9 @@ export const ResizeComputeInstanceRequestSchema = z.object({
 }).openapi('ResizeComputeInstanceRequest');
 
 const ComputeResizePlanSchema = z.object({
+  generation: z.string().nullable().openapi({ example: 'G8' }),
+  class: z.string().openapi({ example: 'dedicated' }),
+  available: z.boolean().nullable().openapi({ description: 'Latest regional availability, null if unknown' }),
   slug: z.string().openapi({ example: 'linode:g6-standard-4', description: 'Plan slug — pass the type ID (with or without the linode: prefix) to POST .../resize' }),
   name: z.string().openapi({ example: 'Linode 8GB' }),
   tier: z.enum(['shared', 'dedicated']).openapi({ example: 'shared' }),
@@ -277,6 +280,7 @@ export const ComputeRegionListResponseSchema = z.object({
 }).openapi('ComputeRegionListResponse');
 
 export const ComputeTypeSchema = z.object({
+  generation: z.string().nullable().openapi({ example: 'G7' }),
   id: z.string().openapi({ example: 'g6-standard-2', description: 'Type ID (use as `type` when creating instances)' }),
   label: z.string().openapi({ example: 'Linode 4GB' }),
   class: z.string().openapi({ example: 'standard', description: 'Plan class (nanode, standard, dedicated, highmem, premium)' }),
@@ -295,12 +299,20 @@ export const ComputeTypeSchema = z.object({
     region: z.string().openapi({ example: 'br-gru' }),
     hourly: z.number().openapi({ example: 0.043 }),
     monthly: z.number().openapi({ example: 30.96 }),
+    backups_hourly: z.number().nullable(),
+    backups_monthly: z.number().nullable(),
   })).openapi({ description: 'Regions where the price differs from the base price' }),
 }).openapi('ComputeType');
 
 export const ComputeTypeListResponseSchema = z.object({
   data: z.array(ComputeTypeSchema),
-  meta: PaginationMetaSchema,
+  meta: z.object({
+    total: z.number().int(),
+    availability: z.record(z.string(), z.record(z.string(), z.boolean())).openapi({
+      description: 'Region ID to type ID to observed stock. Missing pairs have no confirmed observation.',
+    }),
+    availability_checked_at: z.record(z.string(), z.string().nullable()),
+  }),
 }).openapi('ComputeTypeListResponse');
 
 export const ComputeImageSchema = z.object({

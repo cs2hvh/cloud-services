@@ -7,10 +7,12 @@ export interface VMMetrics {
   mem_used: number;
   mem_total: number;
   mem_pct: number;
-  disk_read: number;
+  sample_status?: 'observed' | 'waiting' | 'unavailable';
+  disk_read: number | null;
+  disk_iops?: number | null;
   disk_write: number;
-  net_in: number;
-  net_out: number;
+  net_in: number | null;
+  net_out: number | null;
   uptime: number;
   status: string;
   timestamp: string;
@@ -20,9 +22,10 @@ export interface VMMetricsHistoryPoint {
   time: number;
   cpu: number;
   mem_pct: number;
-  net_in: number;
-  net_out: number;
-  disk_read: number;
+  net_in: number | null;
+  net_out: number | null;
+  disk_read: number | null;
+  disk_iops?: number | null;
   disk_write: number;
 }
 

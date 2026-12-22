@@ -12,6 +12,9 @@ create table if not exists public.vm_mobility_operations (
     action text not null check (action in ('clone','migrate','upgrade')),
     state text not null default 'submitting'
         check (state in ('submitting','observing','review','completed','failed')),
+    -- The writer that actually advances state owns the corresponding audit.
+    -- Concurrent or replayed calls return that same writer's receipt.
+    transition_token uuid,
     source_region text not null,
     source_type text not null,
     source_rate numeric not null,
@@ -119,6 +122,7 @@ begin
     if op.state in ('completed','failed') then return op; end if;
     if p_state is null or p_state not in ('observing','review','completed','failed')
         then raise exception 'invalid state'; end if;
+    if op.state='review' and p_state='observing' then p_state:='review'; end if;
     if op.action='clone' and provider_id is not null then
         if provider_id <= 0 or provider_id=op.provider_id or
           (op.target_provider_id is not null and op.target_provider_id<>provider_id) then
@@ -139,6 +143,7 @@ begin
           or p_result->>'type' is distinct from op.target->>'type'
           or p_result->>'region' is distinct from op.target->>'region'
           or nullif(p_result->>'ip','') is null
+          or (op.action in ('clone','migrate') and host((p_result->>'ip')::inet)=host(op.source_ip))
           then raise exception 'unconfirmed target'; end if;
         rate := (op.target->>'hourlyUSD')::numeric;
         vm_class := op.target->>'planClass';
@@ -196,7 +201,9 @@ begin
         perform public.release_vm_mutation(op.server_id,op.lease_token);
     end if;
     update public.vm_mobility_operations set
-      state=case when op.state='review' and p_state='observing' then 'review' else p_state end,
+      state=p_state,
+      transition_token=case when op.state<>p_state then (p_result->>'transition_token')::uuid
+                            else op.transition_token end,
       target_provider_id=op.target_provider_id, target_server_id=op.target_server_id,
       checked_at=clock_timestamp(), finished_at=op.finished_at, released_at=op.released_at
       where id=op.id returning * into op;

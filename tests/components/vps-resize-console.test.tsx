@@ -33,6 +33,23 @@ const response = (body: object, status = 200) => ({ ok: status < 400, status, js
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Resize controls', () => {
+  it('shows the exact resize family and generation and blocks unknown capacity', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({ ...options, plans: [
+      plan,
+      { ...plan, name: 'High Memory 32 GB', slug: 'high', class: 'highmem', generation: 'G7', available: true },
+      { ...plan, name: 'Premium 8 GB', slug: 'premium', class: 'premium', generation: 'G7', available: null },
+      { ...plan, name: 'G8 Dedicated 8x4', slug: 'cpu', class: 'dedicated', tier: 'dedicated', generation: 'G8', available: true },
+    ] })));
+    render(<VpsResizeSection server={server} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'High Memory' }));
+    expect(screen.getByRole('button', { name: /G7 High Memory 32 GB/ })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Premium CPU' }));
+    expect(screen.getByRole('button', { name: /G7 Premium 8 GB/ })).toBeDisabled();
+    expect(screen.getByText('Capacity unconfirmed')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Dedicated CPU' }));
+    expect(screen.getByRole('button', { name: /^G8 Dedicated 8x4/ })).toBeEnabled();
+  });
+
   it('quotes the backup-inclusive rate once and confirms a running resize without submitting a power action', async () => {
     const fetcher = vi.fn().mockResolvedValueOnce(response(options)).mockResolvedValueOnce(response({ status: 'resizing' }, 202));
     vi.stubGlobal('fetch', fetcher);

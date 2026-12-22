@@ -61,6 +61,8 @@ async function main() {
     await save(clone.id, "observing", { provider_id: 46 });
     const result = { provider_id: 46, label: "vm-123", status: "stopped", type: "a", region: "us-east", ip: "192.0.2.2" };
     await assert.rejects(save(clone.id, "completed", { ...result, provider_id: 45 }));
+    await assert.rejects(save(clone.id, "completed", { ...result, ip: "192.0.2.1/32" }), /unconfirmed target/);
+    assert.equal(await balance(), 0.98);
     await save(clone.id, "completed", result);
     await save(clone.id, "completed", result);
     assert.equal(await val("select count(*)::integer v from billing.service_meters"), 2);
@@ -90,6 +92,7 @@ async function main() {
       assert.equal(await val("select plan_key v from billing.compute_meter_intervals join servers on billing_service_id=service_id where servers.id=1 and valid_to is null"),params.target.type);
     }
     console.log("PASS: ownership, lock, replay, clone hold and meter, review, failure, migration, upgrade and history.");
+    await require("./compute-mobility-workflow.cjs")(db, owner);
   } finally { await db.close(); }
 }
 main().catch(e => { console.error(e.message, e.where); process.exitCode = 1; });

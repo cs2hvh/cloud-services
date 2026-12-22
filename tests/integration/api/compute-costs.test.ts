@@ -32,6 +32,12 @@ describe("operator compute costs", () => {
       hourly:{quoted_usd:0.05,estimated_cost_usd:0.04,estimated_gross_profit_usd:0.01}});
     expect(JSON.stringify(body)).not.toContain("private-meter");
   });
+  it("uses the regional backup rate when estimating margin", () => {
+    const withBackup = { ...plan, region_prices: [{ id: "us-east", hourly: 0.03, backups_hourly: 0.02 }] };
+    expect(computeCostSummary([vm], [withBackup], open).hourly).toMatchObject({
+      estimated_cost_usd: 0.05, estimated_gross_profit_usd: 0,
+    });
+  });
   it("never projects a margin on missing catalog data or missing meters", () => {
     expect(computeCostSummary([vm],[],open)).toMatchObject({hourly:null,unknown_price:1});
     expect(computeCostSummary([vm],[plan],new Set())).toMatchObject({monthly:null,missing_meter:1});

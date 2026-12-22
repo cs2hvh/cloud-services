@@ -3,6 +3,7 @@ import { z } from "zod";
 import { LinodeClient } from "@/lib/services/linode/client";
 import { allowance, check, list, objects, owned, positive, raw, read, registry, resourceName } from "./network-registry";
 import type { Context, Item, Plan, Raw } from "./network-registry";
+import { savedVpcPolicy, verifyVpcPolicy, vpcPolicy, vpcPreflight } from "./network-vpc-firewall";
 
 type Selection = { key: string; revision: string };
 
@@ -134,6 +135,8 @@ export async function planLink(ctx: Context, kind: "vlan" | "vpc_link", host: nu
   publicRoute(t);
   const previous = release ? owned(ctx, kind, release) : undefined;
   const provision = previous ? null : allowance(ctx, kind);
+  const modernVpc = kind === "vpc_link" && !t.legacy;
+  const policy = !modernVpc ? null : previous ? savedVpcPolicy(previous.meta) : vpcPolicy(provision!);
   const meta: Raw = { profile: t.profile };
   let body: Raw;
   if (kind === "vpc_link") {
@@ -148,6 +151,11 @@ export async function planLink(ctx: Context, kind: "vlan" | "vpc_link", host: nu
     body = t.legacy
       ? { purpose: "vpc", subnet_id: net.id, primary: false }
       : { vpc: { subnet_id: net.id, ipv4: { addresses: [{ address: "auto", primary: true }] } }, default_route: { ipv4: false } };
+    if (policy) {
+      meta.firewall_binding = policy.firewall_binding;
+      meta.firewall = policy.firewall_id;
+      body.firewall_id = policy.firewall_id;
+    }
   } else {
     meta.group = previous?.meta.group ?? provision?.group;
     meta.label = await vlan(ctx, meta.group);
@@ -161,12 +169,16 @@ export async function planLink(ctx: Context, kind: "vlan" | "vpc_link", host: nu
     check(iface && !iface.active && t.profile === previous.meta.profile &&
       (iface.firewall_id ?? null) === previous.meta.firewall && matchesLink(kind, iface, meta),
     "Cannot verify this secondary interface. No changes were made.");
+    const interfaceId = positive(iface.id);
+    if (policy) await verifyVpcPolicy(ctx, policy, interfaceId);
     return {
-      kind, method: "DELETE", previous, remove: true, path: t.path + "/" + positive(iface.id), meta: previous.meta,
+      kind, method: "DELETE", previous, remove: true, path: t.path + "/" + interfaceId, meta: previous.meta,
+      preflight: policy ? () => vpcPreflight(ctx, policy, interfaceId) : undefined,
       async verify() {
         const after = await topology(ctx);
         publicRoute(after);
         check(!after.items.some(i => i.id === iface.id), "Interface removal is not confirmed.");
+        if (policy) await verifyVpcPolicy(ctx, policy, null);
         return { reference: String(iface.id) };
       },
     };
@@ -174,14 +186,24 @@ export async function planLink(ctx: Context, kind: "vlan" | "vpc_link", host: nu
   check(t.items.length < 3 && !ctx.items.some(i => i.kind === "firewall"), "Check interface limits and dedicated firewall assignments.");
   check(!t.items.some(i => i.purpose === (kind === "vlan" ? "vlan" : "vpc") ||
     (kind === "vlan" ? !!i.vlan : !!i.vpc)), "This type of interface is already attached.");
+  if (policy) await verifyVpcPolicy(ctx, policy, null);
   return {
     kind, method: "POST", path: t.path, body, meta,
+    preflight: policy ? () => vpcPreflight(ctx, policy, null) : undefined,
     async verify(response) {
       const assigned = positive(response.id);
       const after = await topology(ctx);
       publicRoute(after);
       const linked = after.items.find(i => i.id === assigned);
       check(linked && matchesLink(kind, linked, meta), "Cannot confirm this interface.");
+      if (modernVpc) {
+        const applied = positive(linked.firewall_id);
+        check((!policy || policy.firewall_id === applied) &&
+          (response.firewall_id === undefined || response.firewall_id === applied) &&
+          (linked.linode_id == null || linked.linode_id === ctx.server.instance),
+        "The protected VPC interface could not be confirmed.");
+        if (policy) await verifyVpcPolicy(ctx, policy, assigned);
+      }
       return { reference: String(assigned), meta: { ...meta, firewall: linked.firewall_id ?? null } };
     },
   };

@@ -110,6 +110,16 @@ function planPriceFor(plan: LinodePlanWire, regionId: string) {
     return (regionId && plan.regionOverrides[regionId]) || plan.price;
 }
 
+function generationOf(plan: LinodePlanWire) {
+    return plan.generation ?? plan.id.match(/^g\d+(?=-)/i)?.[0].toUpperCase() ?? "";
+}
+
+function planTitle(plan: LinodePlanWire) {
+    const generation = generationOf(plan);
+    return generation && !plan.label.toUpperCase().startsWith(generation + " ")
+        ? generation + " " + plan.label : plan.label;
+}
+
 function formatTransfer(gb: number): string {
     if (gb >= 1000) return `${(gb / 1000).toFixed(gb % 1000 === 0 ? 0 : 1)} TB`;
     return `${gb} GB`;
@@ -131,9 +141,9 @@ interface SshKeyEntry {
 }
 
 const SOURCES = [
-    { id: "image", label: "Operating system", description: "Start with a clean distribution image." },
-    { id: "configuration", label: "Use configuration", description: "Reuse plan choices for a fresh OS." },
-    { id: "backup", label: "Deploy from a backup", description: "Restore local disks and credentials." },
+    { id: "image", label: "New image", compact: "Image" },
+    { id: "configuration", label: "Use configuration", compact: "Configuration" },
+    { id: "backup", label: "Deploy from a backup", compact: "Backup" },
 ] as const;
 
 type Source = typeof SOURCES[number]["id"];
@@ -185,7 +195,8 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
     const [cloudInit, setCloudInit] = useState(false);
     const [userData, setUserData] = useState("");
     const [plansOrder, setPlansOrder] = useState("price");
-    const [onlyAvailable, setOnlyAvailable] = useState(false);
+    const [onlyAvailable, setOnlyAvailable] = useState(true);
+    const [generationFilter, setGenerationFilter] = useState("");
     const [minMemory, setMinMemory] = useState(0);
     const reviewDialog = useRef<HTMLDialogElement>(null);
     const submitting = useRef(false);
@@ -202,7 +213,8 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
         setClassTab(config.family);
         setSelectedTypeId(config.type);
         setMinMemory(0);
-        setOnlyAvailable(false);
+        setOnlyAvailable(true);
+        setGenerationFilter("");
         setShowOlderImages(false);
         setBackupsEnabled(false);
         setDiskEncryption(true);
@@ -239,31 +251,20 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
 
     const selectedImageInfo = options.images.find((i) => i.id === selectedImage) ?? null;
 
-    const tabPlans = useMemo(() => {
-        const tab = CLASS_TABS.find((t) => t.id === classTab) ?? CLASS_TABS[0];
-        const inClass = options.plans.filter((p) => tab.classes.includes(p.class));
-        if (!selectedRegion) {
-            return inClass.sort((a, b) => a.vcpus - b.vcpus || a.memoryMB - b.memoryMB);
-        }
-        // Linode-parity: type ids repeat the same size across hardware
-        // generations (g6/g7/g8 "Dedicated 4GB"). When a generation simply
-        // isn't offered in the selected region, HIDE it if an equivalent-size
-        // plan is purchasable — an "Out of stock" chip is reserved for sizes
-        // with no available generation at all (a genuine sell-out signal).
-        const regionAvail = availability[selectedRegion] ?? {};
-        const availableSizes = new Set(
-            inClass
-                .filter((p) => regionAvail[p.id] !== false)
-                .map((p) => `${p.class}:${p.vcpus}:${p.memoryMB}`)
-        );
-        return inClass
-            .filter(
-                (p) =>
-                    regionAvail[p.id] !== false ||
-                    !availableSizes.has(`${p.class}:${p.vcpus}:${p.memoryMB}`)
-            )
-            .sort((a, b) => a.vcpus - b.vcpus || a.memoryMB - b.memoryMB);
-    }, [options.plans, classTab, selectedRegion, availability]);
+    const regionStock = availability[selectedRegion] ?? {};
+    const confirmed = (plan: LinodePlanWire) => !!selectedRegionInfo?.available && regionStock[plan.id] === true;
+    const regionCount = options.plans.filter(confirmed).length;
+    const tab = CLASS_TABS.find(item => item.id === classTab) ?? CLASS_TABS[0];
+    const tabPlans = options.plans.filter(plan => tab.classes.includes(plan.class));
+    const stockCount = tabPlans.filter(confirmed).length;
+    const generations = Array.from(new Set(tabPlans.filter(plan => !onlyAvailable || confirmed(plan))
+        .map(generationOf).filter(Boolean))).sort((a, b) => Number(b.slice(1)) - Number(a.slice(1)));
+    const generation = generations.includes(generationFilter) ? generationFilter : "";
+    useEffect(() => { setGenerationFilter(""); }, [selectedRegion, classTab]);
+    const hasCapacityData = Object.keys(regionStock).length > 0;
+    const stockTime = Date.parse(selectedRegionInfo?.availabilityCheckedAt ?? "");
+    const stockLabel = Number.isFinite(stockTime)
+        ? new Date(stockTime).toISOString().slice(0, 16).replace("T", " ") + " UTC" : null;
 
     const supportsCloudInit = selectedRegionInfo?.metadata === true;
 
@@ -276,14 +277,16 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
             selection.point.minimumMemoryMB > plan.memoryMB || selection.point.minimumCPUs > plan.vcpus)) {
             return "Too small for backup";
         }
-        if (availability[selectedRegion]?.[plan.id] === false) return "Out of stock";
+        if (regionStock[plan.id] === false) return "Unavailable here";
+        if (!confirmed(plan)) return "Capacity unconfirmed";
         if (!restore && (selectedImageInfo?.sizeMB ?? 0) > plan.diskGB * 1024) return "Image too large";
         const cost = planPriceFor(plan, selectedRegion).hourlyUSD;
         if (!Number.isFinite(cost) || cost <= 0) return "Price unavailable";
         return null;
     };
     const filteredPlans = tabPlans.filter(plan =>
-        plan.memoryMB >= minMemory && (!onlyAvailable || !unavailableReason(plan))
+        (!generation || generationOf(plan) === generation) && plan.memoryMB >= minMemory &&
+        (!onlyAvailable || !selectedRegion || confirmed(plan))
     ).sort((a, b) => {
         if (plansOrder === "memory") return b.memoryMB - a.memoryMB;
         if (plansOrder === "cpu") return b.vcpus - a.vcpus;
@@ -427,24 +430,21 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
 
     // ─── Section status pills ───────────────────────────────────
     const regionStatus = selectedRegionInfo?.available ? "done" : "idle";
-    const imageStatus = selectedImageInfo ? "done" : "idle";
     const planStatus = selectedPlan ? "done" : selectedRegion ? "active" : "idle";
     const detailsStatus = labelValid ? "done" : label ? "active" : "idle";
     const securityStatus = passwordValid ? "done" : rootPass ? "active" : "idle";
 
     return (
         <div className="min-h-full bg-[#0a0a0b] text-white">
-            <div className="px-4 py-6 sm:px-7 lg:px-9 lg:py-8 max-w-[1536px] mx-auto">
+            <div className="w-full min-w-0 px-4 py-5 sm:px-5 xl:px-6 xl:py-6">
                 <Link href="/dashboard/services/compute/vps"
-                    className="inline-flex items-center gap-1.5 text-[13px] text-white/60 hover:text-white mb-5">
+                    className="inline-flex items-center gap-1.5 text-[13px] text-white/60 hover:text-white mb-2">
                     <ChevronLeft className="size-4" /> Virtual machines
                 </Link>
-                <h1 style={SERIF_STYLE} className="text-3xl sm:text-[34px] tracking-tight text-white font-bold">
+                <h1 style={SERIF_STYLE} className="text-[26px] sm:text-[30px] tracking-tight text-white font-bold mb-5">
                     Launch server
                 </h1>
-                <p className="mt-2 mb-7 text-sm text-white/60">
-                    Choose your resources and review the hourly cost before deployment.
-                </p>
+
 
                 {!options.deployEnabled && (
                     <div className="mb-8 border border-amber-500/25 bg-amber-500/[0.06] rounded-[6px] px-4 py-3 text-[12.5px] text-amber-300">
@@ -453,27 +453,29 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
                     </div>
                 )}
 
-                <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_330px] gap-6 items-start">
+                <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_clamp(316px,23vw,404px)] gap-5 items-start">
                     {/* ─── LEFT: Sections ──────────────────────── */}
                     <div className="min-w-0 space-y-4 @container">
-                        <fieldset className="grid grid-cols-1 @[620px]:grid-cols-3 gap-3">
+                        <fieldset className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2">
                             <legend className="sr-only">Deployment source</legend>
-                            {SOURCES.map(option => (
-                                <label key={option.id}
-                                    className={`flex items-start gap-3 rounded-xl border px-4 py-4 cursor-pointer transition-colors focus-within:ring-1 focus-within:ring-sky-300 ${option.id === source
-                                        ? "border-sky-400/60 bg-sky-400/[0.07]" : "border-white/10 bg-[#121214] hover:border-white/25"}`}>
-                                    <input type="radio" className="mt-0.5 size-4 accent-sky-400 shrink-0" name="deployment-source"
-                                        checked={option.id === source} onChange={() => {
-                                            setSource(option.id);
-                                            setSelection(null);
-                                            applyPreset("");
-                                        }} />
-                                    <span>
-                                        <span className="block text-sm font-semibold">{option.label}</span>
-                                        <span className="mt-1 block text-xs leading-5 text-white/60">{option.description}</span>
-                                    </span>
-                                </label>
-                            ))}
+                            <span aria-hidden="true" className="hidden text-sm font-medium text-zinc-400 @[650px]:inline">Source</span>
+                            <div className="inline-flex w-full min-w-0 items-stretch rounded-lg border border-white/10 bg-[#111215] p-1 @[500px]:w-auto">
+                                {SOURCES.map(option => (
+                                    <label key={option.id}
+                                        className={`flex flex-1 cursor-pointer items-center justify-center whitespace-nowrap rounded-md px-2.5 py-2 text-[13px] font-medium transition-colors focus-within:ring-2 focus-within:ring-sky-400 @[500px]:px-4 ${option.id === source
+                                            ? "bg-[#2a2c31] text-white shadow-sm ring-1 ring-inset ring-white/[.07]"
+                                            : "text-zinc-400 hover:text-white"}`}>
+                                        <input type="radio" className="sr-only" name="deployment-source" aria-label={option.label}
+                                            checked={option.id === source} onChange={() => {
+                                                setSource(option.id);
+                                                setSelection(null);
+                                                applyPreset("");
+                                            }} />
+                                        <span className="hidden @[500px]:inline">{option.label}</span>
+                                        <span className="@[500px]:hidden">{option.compact}</span>
+                                    </label>
+                                ))}
+                            </div>
                         </fieldset>
                         {reuse && (
                             <div className="rounded-xl border border-white/10 bg-[#121214] p-4 sm:p-6">
@@ -487,7 +489,7 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
                                 ) : !options.configurations?.length ? (
                                     <p role="status" className="text-sm text-zinc-400">No eligible servers. Choose an operating system to start fresh.</p>
                                 ) : (
-                                    <label className="block max-w-[440px]">
+                                    <label className="block w-full">
                                         <span className="mb-2 block text-[13px] font-medium">Configuration source</span>
                                         <select className="w-full min-w-0 rounded-lg border border-white/15 bg-[#18191c] p-3 text-[13px] text-white focus-visible:outline-sky-400"
                                             value={preset.machine ? configurationId : ""} onChange={event => applyPreset(event.target.value)}>
@@ -513,33 +515,28 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
                             </div>
                         )}
                         {restore ? <>
-                            <Section num="01" title="Your backups" status={selection ? "done" : "active"}
+                            <Section title="Your backups" status={selection ? "done" : "active"}
                                 statusLabel={selection ? "Selected" : "Choose backup"}
                                 desc="The original server stays in place. The new server has its own IP address and hourly charge.">
                                 <BackupPicker selection={selection} onSelect={setSelection} />
                             </Section>
-                            <Section num="02" title="Region" status={regionStatus} statusLabel={selectedRegionInfo?.label ?? "From backup"}
+                            <Section title="Region" status={regionStatus} statusLabel={selectedRegionInfo?.label ?? "From backup"}
                                 desc="A restore must use the backup's original region.">
                                 {selection && !selectedRegionInfo?.available
                                     ? <p role="alert" className="text-sm text-amber-200">The original region is unavailable. Choose another backup.</p>
                                     : <p className="text-sm text-white/80">{selectedRegionInfo?.label ?? "Select a restore point first."}</p>}
                             </Section>
-                        </> : <>
-                        {/* 01 Region */}
-                        <Section
-                            num="01"
-                            title="Region"
-                            desc="Choose a location near your users. Availability and prices vary by region."
-                            status={regionStatus}
-                            statusLabel={selectedRegionInfo?.label ?? "Choose region"}
-                        >
-                            <div className="max-w-[440px]">
-                                <FieldLabel>Region</FieldLabel>
-                                <Select value={selectedRegion} onValueChange={setSelectedRegion}>
-                                    <SelectTrigger className="h-11 w-full border-white/[0.1] bg-[#111216] text-white data-[placeholder]:text-white/60">
+                        </> : (
+                        <div className="grid min-w-0 @[750px]:grid-cols-2 gap-5 rounded-xl border border-white/10 bg-[#121316] p-4 sm:p-5">
+                            <div className="min-w-0">
+                                <h2 className="mb-3 flex items-center gap-2 text-[16px] font-semibold">
+                                    Region
+                                </h2>
+                                <Select value={selectedRegion} onValueChange={id => { setSelectedRegion(id); setGenerationFilter(""); }}>
+                                    <SelectTrigger aria-label="Region" className="data-[size=default]:h-11 w-full border-white/10 bg-[#1b1c20] text-white data-[placeholder]:text-white/60">
                                         <SelectValue placeholder="Select a region" />
                                     </SelectTrigger>
-                                    <SelectContent className="border-white/[0.1] bg-[#111216] text-white">
+                                    <SelectContent className="vm-picker">
                                         {groupedRegions.map((group) => (
                                             <SelectGroup key={group.label}>
                                                 <SelectLabel
@@ -549,10 +546,15 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
                                                 </SelectLabel>
                                                 {group.regions.map((r) => (
                                                     <SelectItem key={r.id} value={r.id} disabled={!r.available}>
-                                                        <span className="flex items-center gap-2.5">
+                                                        <span className="flex min-w-0 items-center gap-2">
                                                             <RegionFlag region={r.country} name={r.label} size={16} />
                                                             {r.label}{!r.available ? " · Unavailable" : ""}
-                                                            <span className={`${MONO} text-[10px] text-white/55`}>
+                                                            {r.available && <span className="text-xs text-white/65">
+                                                                {Object.keys(availability[r.id] ?? {}).length
+                                                                    ? options.plans.filter(plan => availability[r.id]?.[plan.id] === true).length + " plans"
+                                                                    : "Check capacity"}
+                                                            </span>}
+                                                            <span className={`${MONO} hidden sm:inline text-[10px] text-white/55`}>
                                                                 {r.id}
                                                             </span>
                                                         </span>
@@ -563,23 +565,21 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
                                     </SelectContent>
                                 </Select>
                             </div>
-                        </Section>
-
-                        {/* 02 Operating system */}
-                        <Section
-                            num="02"
-                            title="Operating system"
-                            desc="Choose a distribution and version for the boot disk."
-                            status={imageStatus}
-                            statusLabel={selectedImageInfo?.label ?? "Choose image"}
-                        >
-                            <div className="max-w-[440px]">
-                                <FieldLabel>Distribution</FieldLabel>
+                            <div className="min-w-0">
+                                <div className="mb-3 flex items-center justify-between gap-2">
+                                    <h2 className="flex items-center gap-2 text-[16px] font-semibold">
+                                        Operating system
+                                    </h2>
+                                    <button type="button" onClick={() => setShowOlderImages(v => !v)}
+                                        className="text-xs text-sky-300 hover:text-sky-200">
+                                        {showOlderImages ? "Hide older images" : "Show older images"}
+                                    </button>
+                                </div>
                                 <Select value={selectedImage} onValueChange={setSelectedImage}>
-                                    <SelectTrigger className="h-11 w-full border-white/[0.1] bg-[#111216] text-white data-[placeholder]:text-white/60">
+                                    <SelectTrigger aria-label="Distribution" className="data-[size=default]:h-11 w-full border-white/10 bg-[#1b1c20] text-white data-[placeholder]:text-white/60">
                                         <SelectValue placeholder="Select an image" />
                                     </SelectTrigger>
-                                    <SelectContent className="border-white/[0.1] bg-[#111216] text-white">
+                                    <SelectContent className="vm-picker">
                                         {visibleImages.map((img) => (
                                             <SelectItem key={img.id} value={img.id}>
                                                 <span className="flex items-center gap-2.5">
@@ -595,67 +595,66 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
                                         ))}
                                     </SelectContent>
                                 </Select>
-                                <button
-                                    type="button"
-                                    onClick={() => setShowOlderImages((v) => !v)}
-                                    className={`${MONO} mt-2 text-[11px] tracking-normal text-white/60 hover:text-white/70 transition-colors`}
-                                >
-                                    {showOlderImages ? "Hide older images" : "Show older images"}
-                                </button>
                             </div>
-                        </Section>
-
-                        </>}
-                        {/* 03 Plan */}
+                        </div>
+                        )}
                         <Section
-                            num="03"
-                            title="Plan"
-                            desc={CLASS_TABS.find((t) => t.id === classTab)?.blurb ?? ""}
+                            title="Server plan"
+                            desc={selectedRegionInfo ? `${selectedRegionInfo.label} · ${hasCapacityData ? regionCount + " available plans" : "Capacity unconfirmed"}` : "Choose a region to view plans."}
                             status={planStatus}
-                            statusLabel={selectedPlan ? selectedPlan.label : "Choose plan"}
+                            statusLabel={stockLabel ? "Checked " + stockLabel : ""}
                         >
-                            {/* Class tabs */}
-                            <div className="flex flex-wrap items-center gap-1.5 mb-4">
-                                {CLASS_TABS.map((tab) => {
-                                    const hasPlans = options.plans.some((p) => tab.classes.includes(p.class));
-                                    if (!hasPlans) return null;
-                                    const active = classTab === tab.id;
+                            <div role="group" aria-label="Plan family"
+                                className="grid grid-cols-2 gap-x-3 border-b border-white/10 @[600px]:flex @[600px]:gap-x-7">
+                                {CLASS_TABS.map(item => {
+                                    const family = options.plans.filter(plan => item.classes.includes(plan.class));
+                                    if (!family.length) return null;
+                                    const count = family.filter(confirmed).length;
+                                    const active = classTab === item.id;
                                     return (
-                                        <button
-                                            key={tab.id}
-                                            type="button"
-                                            aria-pressed={active}
-                                            onClick={() => setClassTab(tab.id)}
-                                            className={`${MONO} px-3.5 h-8 text-[11px] tracking-normal font-semibold rounded-[4px] transition-colors border ${
-                                                active
-                                                    ? "text-sky-300 border-sky-400/50"
-                                                    : "text-white/60 border-white/[0.08] hover:text-white/75 hover:border-white/[0.16]"
-                                            }`}
-                                            style={active ? { background: "rgba(56,189,248,0.08)" } : undefined}
-                                        >
-                                            {tab.label}
+                                        <button key={item.id} type="button" aria-pressed={active}
+                                            onClick={() => { setClassTab(item.id); setGenerationFilter(""); }}
+                                            className={`-mb-px flex items-center gap-2 border-b-2 pb-3 pt-2 text-sm font-medium transition-colors focus-visible:outline-sky-400 ${active
+                                                ? "border-sky-400 text-sky-300"
+                                                : "border-transparent text-zinc-400 hover:text-white"}`}>
+                                            {item.label}
+                                            <span aria-hidden="true" className="text-xs font-normal tabular-nums text-zinc-500">{hasCapacityData ? count : "—"}</span>
                                         </button>
                                     );
                                 })}
                             </div>
-
-                            <div className="flex flex-wrap items-center justify-between gap-3 my-4 text-xs text-white/70">
-                                <label className="inline-flex items-center gap-2 cursor-pointer">
-                                    <input type="checkbox" checked={onlyAvailable} onChange={e => setOnlyAvailable(e.target.checked)}
-                                        className="size-4 accent-sky-400" /> Available only
-                                </label>
-                                <div className="flex flex-wrap gap-2">
-                                    <select aria-label="Minimum memory" value={minMemory} onChange={e => setMinMemory(Number(e.target.value))}
-                                        className="rounded-md bg-[#18191c] border border-white/10 py-2 pl-2.5 pr-3 text-[13px] text-white/85">
-                                        <option value={0}>Any memory</option>
-                                        {[2, 4, 8, 16, 32, 64, 128].map(gb => <option key={gb} value={gb * 1024}>{gb} GB or more</option>)}
-                                    </select>
-                                    <select aria-label="Sort plans" value={plansOrder} onChange={e => setPlansOrder(e.target.value)}
-                                        className="rounded-md bg-[#18191c] border border-white/10 py-2 pl-2.5 pr-3 text-[13px] text-white/85">
-                                        <option value="price">Lowest price</option>
-                                        <option value="memory">Most memory</option>
-                                        <option value="cpu">Most vCPUs</option>
-                                    </select>
+                            <div className="my-4 flex flex-wrap items-center justify-between gap-3">
+                                {generations.length > 0 && (
+                                    <div role="group" aria-label="Hardware generation" className="flex items-center gap-0">
+                                        <span className="mr-3 text-[13px] text-zinc-400">Generation</span>
+                                        {["", ...generations].map(gen => (
+                                            <button type="button" key={gen} aria-pressed={gen === generation}
+                                                onClick={() => setGenerationFilter(gen)}
+                                                className={`-ml-px border border-white/10 px-3 py-2 text-xs font-medium tabular-nums first-of-type:rounded-l-md last:rounded-r-md ${gen === generation
+                                                    ? "bg-[#2d3036] text-white" : "text-zinc-400 hover:bg-white/[.05] hover:text-white"}`}>
+                                                {gen || "All"}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                                <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-white/70">
+                                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                                        <input type="checkbox" checked={onlyAvailable} onChange={e => setOnlyAvailable(e.target.checked)}
+                                            className="size-4 accent-sky-400" /> Available only
+                                    </label>
+                                    <div className="flex flex-wrap gap-2">
+                                        <select aria-label="Minimum memory" value={minMemory} onChange={e => setMinMemory(Number(e.target.value))}
+                                            className="rounded-md bg-[#18191c] border border-white/10 py-2 pl-2.5 pr-3 text-[13px] text-white/85">
+                                            <option value={0}>Any memory</option>
+                                            {[2, 4, 8, 16, 32, 64, 128].map(gb => <option key={gb} value={gb * 1024}>{gb} GB or more</option>)}
+                                        </select>
+                                        <select aria-label="Sort plans" value={plansOrder} onChange={e => setPlansOrder(e.target.value)}
+                                            className="rounded-md bg-[#18191c] border border-white/10 py-2 pl-2.5 pr-3 text-[13px] text-white/85">
+                                            <option value="price">Lowest price</option>
+                                            <option value="memory">Most memory</option>
+                                            <option value="cpu">Most vCPUs</option>
+                                        </select>
+                                    </div>
                                 </div>
                             </div>
                             <fieldset className="border border-white/10 rounded-lg overflow-hidden min-w-0">
@@ -663,12 +662,14 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
                                 <div className="hidden @[660px]:grid grid-cols-[1.4fr_1fr_1.25fr_1fr] gap-4 bg-[#19191c] px-4 py-2.5 text-[13px] font-medium text-white/60">
                                     <span>Plan</span><span>CPU / RAM</span><span>Storage / Transfer</span><span className="text-right">Estimate</span>
                                 </div>
-                                <div className="max-h-[430px] overflow-y-auto overscroll-contain">
+                                <div key={[selectedRegion, classTab, generation, minMemory, plansOrder].join(":")} className="max-h-[430px] overflow-y-auto overscroll-contain">
                                     {filteredPlans.length === 0 && (
                                         <div className="p-6 text-center text-sm text-white/60">
-                                            No plans match your selections. Try another plan family or region.
-                                            {(minMemory > 0 || onlyAvailable) && (
-                                                <button type="button" onClick={() => { setOnlyAvailable(false); setMinMemory(0); }}
+                                            {!hasCapacityData ? "Availability has not been confirmed for this region."
+                                                : !stockCount ? "This family is unavailable here. Choose another family or region."
+                                                : "No plans match the selected filters and deployment requirements."}
+                                            {(minMemory > 0 || onlyAvailable || generation) && (
+                                                <button type="button" onClick={() => { setOnlyAvailable(false); setMinMemory(0); setGenerationFilter(""); }}
                                                     className="ml-2 text-sky-300 hover:underline">Clear filters</button>
                                             )}
                                         </div>
@@ -683,10 +684,13 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
                                                     ? "cursor-not-allowed text-white/60"
                                                     : checked ? "bg-sky-400/[0.08] cursor-pointer" : "cursor-pointer hover:bg-white/[0.035]"}`}>
                                                 <span className="flex items-center gap-3 min-w-0">
-                                                    <input type="radio" name="vm-plan" className="size-4 shrink-0 accent-sky-400" aria-label={plan.label}
+                                                    <input type="radio" name="vm-plan" className="size-4 shrink-0 accent-sky-400" aria-label={planTitle(plan)} data-plan={plan.id}
                                                         checked={checked} disabled={!!reason} onChange={() => setSelectedTypeId(plan.id)} />
                                                     <span className="min-w-0">
-                                                        <span className={`block font-semibold ${checked ? "text-sky-300" : ""}`}>{plan.label}</span>
+                                                        <span className={`flex flex-wrap items-center gap-1.5 font-semibold ${checked ? "text-sky-300" : ""}`}>
+                                                            {generationOf(plan) && <span className="text-xs font-medium tabular-nums text-zinc-400">{generationOf(plan)}</span>}
+                                                            {plan.label.replace(/^G\d+\s+/i, "")}
+                                                        </span>
                                                         <span className="block mt-1 text-xs text-white/55">{formatNetOut(plan.networkOutMbps)} outbound</span>
                                                     </span>
                                                 </span>
@@ -696,7 +700,7 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
                                                 </span>
                                                 <span className="row-start-2 @[660px]:row-start-auto text-right @[660px]:text-left tabular-nums">
                                                     {plan.diskGB} GB disk
-                                                    <span className="block mt-1 text-xs text-white/60">{formatTransfer(plan.transferGB)} transfer</span>
+                                                    <span className="block mt-1 text-xs text-white/60">{plan.transferGB > 0 ? formatTransfer(plan.transferGB) + " transfer" : "No transfer included"}</span>
                                                 </span>
                                                 <span className="col-start-2 row-start-1 @[660px]:col-start-auto @[660px]:row-start-auto text-right tabular-nums">
                                                     {reason ? <span className="text-xs text-amber-300">{reason}</span> : <>
@@ -713,13 +717,12 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
 
                         {/* 04 Details */}
                         <Section
-                            num="04"
                             title="Details"
                             desc="Choose a recognizable name. A short suffix is added for uniqueness."
                             status={detailsStatus}
                             statusLabel={labelValid ? label : "Name your server"}
                         >
-                            <div className="max-w-[440px]">
+                            <div className="w-full">
                                 <FieldLabel hint="3-64 chars · letters, numbers, . _ -">Label</FieldLabel>
                                 <Input
                                     aria-label="Server label"
@@ -744,7 +747,6 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
 
                         {/* 05 Security */}
                         <Section
-                            num="05"
                             title="Security"
                             desc={restore ? "The restored server uses the login settings saved in the backup." : "Set a root password and optionally authorize up to 25 SSH keys."}
                             status={restore ? (selection ? "done" : "idle") : securityStatus}
@@ -810,7 +812,7 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
                             </div>
 
                             {/* Root password */}
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-[640px]">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full">
                                 <div>
                                     <FieldLabel>Root password</FieldLabel>
                                     <div className="relative">
@@ -849,7 +851,7 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
                                 </div>
                             </div>
                             <p className="mt-3 text-xs text-white/65">Use 11–128 characters with at least three of the four character types below.</p>
-                            <div className="mt-2 grid grid-cols-2 sm:grid-cols-3 gap-x-6 max-w-[640px]">
+                            <div className="mt-2 grid grid-cols-2 sm:grid-cols-3 gap-x-6 w-full">
                                 <ReqCheck ok={passwordChecks.length}>{PASSWORD_MIN_LENGTH}+ characters</ReqCheck>
                                 <ReqCheck ok={passwordChecks.upper}>Uppercase letter</ReqCheck>
                                 <ReqCheck ok={passwordChecks.lower}>Lowercase letter</ReqCheck>
@@ -863,7 +865,7 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
 
                             </>}
                             {/* Disk encryption */}
-                            <div className="mt-6 max-w-[640px]">
+                            <div className="mt-6 w-full">
                                 <ToggleRow
                                     checked={regionSupportsEncryption ? diskEncryption : false}
                                     disabled={!regionSupportsEncryption}
@@ -880,13 +882,12 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
 
                         {/* 06 Add-ons */}
                         <Section
-                            num="06"
                             title="Add-ons"
                             desc="Optional extras billed alongside your server."
                             status={includeBackups ? "done" : "idle"}
                             statusLabel={includeBackups ? "Backups on" : "Optional"}
                         >
-                            <div className="max-w-[640px]">
+                            <div className="w-full">
                                 <ToggleRow
                                     checked={includeBackups}
                                     disabled={!backupAvailable}
@@ -903,7 +904,7 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
                             </div>
                         </Section>
                         {!restore && (
-                        <Section num="07" title="First boot"
+                        <Section title="First boot"
                             desc="Run cloud-init when the operating system starts for the first time."
                             status={!cloudInit ? "idle" : cloudInitValid ? "done" : "active"}
                             statusLabel={!cloudInit ? "Optional" : cloudInitValid ? "Configured" : "Needs review"}>
@@ -942,23 +943,23 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
                     </div>
 
                     {/* Price and configuration stay visible while the form scrolls. */}
-                    <aside className="xl:sticky xl:top-6 self-start">
+                    <aside className="min-w-0 xl:sticky xl:top-5 self-start">
                         <div className="rounded-xl border border-white/10 bg-[#121214] overflow-hidden">
                             <header className="px-5 py-4 border-b border-white/10">
-                                <h2 className="text-base font-semibold">Deployment summary</h2>
-                                <p className="mt-1 text-[13px] text-white/60 break-all">{label.trim() || "New server"}</p>
+                                <h2 className="text-base font-semibold tracking-tight text-white">Deployment summary</h2>
+                                <p className="mt-1 truncate text-[13px] text-zinc-400">{label.trim() || "New server"}</p>
                             </header>
                             <div className="px-5 py-3">
                                 <SumRowFlag k="Region" country={selectedRegionInfo?.country ?? ""} regionName={selectedRegionInfo?.label ?? "—"} />
                                 {restore
                                     ? <SumRow k="Source" v={selection?.server.name ?? "Choose a backup"} />
                                     : <SumRow k="Image" v={selectedImageInfo?.label ?? "—"} empty={!selectedImageInfo} />}
-                                <SumRow k="Plan" v={selectedPlan?.label ?? "—"} empty={!selectedPlan} />
+                                <SumRow k="Plan" v={selectedPlan ? planTitle(selectedPlan) : "—"} empty={!selectedPlan} />
                                 {selectedPlan && (
                                     <>
                                         <SumRow k="Compute" v={`${selectedPlan.vcpus} vCPU · ${ramGBLabel(selectedPlan.memoryMB)} RAM`} />
                                         <SumRow k="Disk" v={`${selectedPlan.diskGB} GB · ${regionSupportsEncryption && diskEncryption ? "Encrypted" : "Unencrypted"}`} />
-                                        <SumRow k="Transfer" v={formatTransfer(selectedPlan.transferGB)} />
+                                        <SumRow k="Included transfer" v={selectedPlan.transferGB > 0 ? formatTransfer(selectedPlan.transferGB) : "None"} />
                                     </>
                                 )}
                                 {restore ? <SumRow k="Access" v="From backup" /> : <>
@@ -967,11 +968,11 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
                                 </>}
                                 <SumRow k="Backups" v={includeBackups ? `+$${selectedPlanPrice!.backupsHourlyUSD!.toFixed(5)}/hr` : "Off"} />
                             </div>
-                            <div className="px-5 py-5 bg-[#0e0e10] border-t border-white/10">
+                            <div className="px-5 py-5 bg-[#0f1115] border-t border-white/10">
                                 <div aria-live="polite">
                                     <p className="text-sm text-white/65">Monthly estimate</p>
                                     <div className="mt-2 mb-2 flex items-baseline gap-3 flex-wrap tabular-nums">
-                                        <span style={SERIF_STYLE} className="text-[34px] leading-none font-bold tracking-tight">
+                                        <span style={SERIF_STYLE} className="text-[30px] leading-none font-bold tracking-tight">
                                             {selectedPlan ? `$${totalMonthly.toFixed(2)}` : "—"}
                                         </span>
                                         {selectedPlan && <span className={`${MONO} text-[13px] text-sky-300`}>${totalHourly.toFixed(5)}/hr</span>}
@@ -1004,7 +1005,7 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
                         <SumRow k="Source" v={selection.server.name} />
                         <SumRow k="Backup" v={restorePointLabel(selection.point)} />
                     </> : <SumRow k="Image" v={selectedImageInfo?.label ?? "—"} />}
-                    <SumRow k="Plan" v={selectedPlan?.label ?? "—"} />
+                    <SumRow k="Plan" v={selectedPlan ? planTitle(selectedPlan) : "—"} />
                     <SumRow k="Access" v={restore ? "Restored credentials" : selectedKeyIds.length ? `Password + ${selectedKeyIds.length} SSH key(s)` : "Root password"} />
                     <SumRow k="Disk encryption" v={regionSupportsEncryption && diskEncryption ? "On" : "Off"} />
                     {!restore && <SumRow k="Cloud-init" v={cloudInit ? "On" : "Off"} />}
@@ -1051,55 +1052,29 @@ export default LinodeCreate;
 type SectionStatus = "done" | "active" | "idle";
 
 function Section({
-    num,
     title,
     desc,
     status,
     statusLabel,
     children,
 }: {
-    num: string;
     title: string;
     desc: string;
     status: SectionStatus;
     statusLabel: string;
     children: React.ReactNode;
 }) {
-    const tone =
-        status === "done"
-            ? { dot: "#4ade80", text: "#4ade80" }
-            : status === "active"
-              ? { dot: ACCENT, text: ACCENT }
-              : { dot: "rgba(255,255,255,0.25)", text: "rgba(255,255,255,0.35)" };
-
     return (
-        <section className="rounded-xl border border-white/10 bg-[#121214] p-4 sm:p-6">
-            <header className="mb-5 flex items-start justify-between gap-3">
-                <div className="flex items-start gap-4">
-                    <span className={`${MONO} text-xs text-sky-300 mt-1`}>
-                        {num}
-                    </span>
-                    <div>
-                        <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-white">{title}</h2>
-                        <p className="mt-1 text-[13px] text-white/60 leading-relaxed max-w-[540px]">
-                            {desc}
-                        </p>
-                    </div>
+        <section className="min-w-0 rounded-xl border border-white/10 bg-[#121316] p-4 sm:p-5">
+            <header className="mb-4 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                <div>
+                    <h2 className="text-[17px] font-semibold tracking-tight text-zinc-50">{title}</h2>
+                    <p className="mt-1 text-[13px] leading-relaxed text-zinc-400">{desc}</p>
                 </div>
-                <span
-                    className={`${MONO} hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium shrink-0 mt-1 truncate max-w-[160px]`}
-                    style={{ color: tone.text }}
-                    title={statusLabel}
-                >
-                    <span
-                        className="h-1.5 w-1.5 rounded-full shrink-0"
-                        style={{
-                            background: tone.dot,
-
-                        }}
-                    />
-                    <span className="truncate">{statusLabel}</span>
-                </span>
+                {statusLabel && (
+                    <span className={`max-w-full truncate text-xs tabular-nums ${status === "done" ? "text-zinc-400" : "text-zinc-500"}`}
+                        title={statusLabel}>{statusLabel}</span>
+                )}
             </header>
             {children}
         </section>

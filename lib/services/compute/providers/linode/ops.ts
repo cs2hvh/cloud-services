@@ -4,6 +4,7 @@
 // the dashboard components keep working unchanged.
 
 import { instanceHistory } from "./stats";
+import { monitorSamples } from "./observability";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { LinodeClient } from "@/lib/services/linode/client";
@@ -16,8 +17,11 @@ import type {
 } from "@/lib/services/linode/types";
 import {
     findLinodePlan,
+    findLinodeRegion,
     getLinodeCatalog,
     isTypeAvailableInRegion,
+    observedAvailability,
+    planGeneration,
     resolveLinodePlanPrice,
     type LinodeCatalog,
 } from "@/lib/pricing/linode-catalog";
@@ -28,6 +32,7 @@ export const LINODE_PLAN_SLUG_PREFIX = "linode:";
 
 export interface LinodeServerRow {
     id: number;
+    created_at?: string;
     linode_id: number | null;
     location: string | null; // Linode region id
     plan_slug: string | null; // 'linode:<type_id>'
@@ -60,6 +65,9 @@ function backupsEnabledFor(server: LinodeServerRow): boolean {
 export interface LinodeResizeWirePlan {
     slug: string;
     name: string;
+    generation: string | null;
+    class: string;
+    available: boolean | null;
     tier: "shared" | "dedicated";
     vcpu: number;
     memoryMB: number;
@@ -93,24 +101,13 @@ export async function getLinodeResizeOptions(
     const currentPlan = currentTypeId ? findLinodePlan(catalog, currentTypeId) : null;
     const currentDiskGB = Number(server.disk_gb || currentPlan?.diskGB || 0);
 
-    // Linode-parity generation dedupe: sizes repeat across g6/g7/g8 type ids.
-    // Hide a generation that simply isn't offered in this region when an
-    // equivalent-size plan IS available — "out of stock" is reserved for
-    // sizes with no purchasable generation (and the current plan always shows).
-    const availableSizes = new Set(
-        catalog.plans
-            .filter((p) => !region || isTypeAvailableInRegion(catalog, p.id, region))
-            .map((p) => `${p.class}:${p.vcpus}:${p.memoryMB}`)
-    );
-    const visiblePlans = catalog.plans.filter((p) => {
-        if (p.id === currentTypeId) return true;
-        if (!region || isTypeAvailableInRegion(catalog, p.id, region)) return true;
-        return !availableSizes.has(`${p.class}:${p.vcpus}:${p.memoryMB}`);
-    });
-
+    // Same-size generations differ in stock, disk, transfer and price. Keep
+    // each ID visible and evaluate availability independently of fit.
+    const location = findLinodeRegion(catalog, region);
     const withBackups = backupsEnabledFor(server);
-    const plans: LinodeResizeWirePlan[] = visiblePlans
+    const plans: LinodeResizeWirePlan[] = catalog.plans
         .map((p) => {
+            const available = observedAvailability(catalog, p.id, region) ?? null;
             const price = resolveLinodePlanPrice(p, region);
             const rate = Number((price.hourlyUSD + (withBackups ? price.backupsHourlyUSD ?? 0 : 0)).toFixed(5));
             const isCurrent = p.id === currentTypeId;
@@ -119,20 +116,29 @@ export async function getLinodeResizeOptions(
             if (isCurrent) {
                 fits = false;
                 reason = "Current plan";
-            } else if (withBackups && !(Number(price.backupsHourlyUSD) > 0)) {
+            } else if (!location || location.status !== "ok") {
+                fits = false;
+                reason = "This region is unavailable";
+            } else if (available === false) {
+                fits = false;
+                reason = "Out of stock in this region";
+            } else if (!(price.hourlyUSD > 0) || !Number.isFinite(rate)) {
+                fits = false;
+                reason = "Pricing is unavailable";
+            } else if (withBackups && (!location.capabilities.includes("Backups") || !(Number(price.backupsHourlyUSD) > 0))) {
                 fits = false;
                 reason = "Backup pricing is unavailable for this plan";
             } else if (p.diskGB < currentDiskGB) {
                 // Linode auto disk resize can't shrink below allocated disk.
                 fits = false;
                 reason = "Smaller disk than current plan";
-            } else if (region && !isTypeAvailableInRegion(catalog, p.id, region)) {
-                fits = false;
-                reason = "Out of stock in this region";
             }
             return {
                 slug: `${LINODE_PLAN_SLUG_PREFIX}${p.id}`,
                 name: formatPlanLabel(p.label),
+                class: p.class,
+                generation: planGeneration(p.id),
+                available,
                 tier: tierForClass(p.class),
                 vcpu: p.vcpus,
                 memoryMB: p.memoryMB,
@@ -144,7 +150,7 @@ export async function getLinodeResizeOptions(
                 reason,
             };
         })
-        .sort((a, b) => a.vcpu - b.vcpu || a.memoryMB - b.memoryMB);
+        .sort((a, b) => a.vcpu - b.vcpu || a.memoryMB - b.memoryMB || a.slug.localeCompare(b.slug));
 
     return {
         current: {
@@ -186,7 +192,7 @@ export async function startLinodeResize(
     if (currentTypeId === targetTypeId) {
         throw Object.assign(new Error("The server is already on this plan."), { statusCode: 400 });
     }
-    const currentDiskGB = Number(server.disk_gb || 0);
+    const currentDiskGB = Number(server.disk_gb || (currentTypeId && findLinodePlan(catalog, currentTypeId)?.diskGB) || 0);
     if (plan.diskGB < currentDiskGB) {
         throw Object.assign(
             new Error("Cannot resize to a plan with a smaller disk."),
@@ -194,19 +200,26 @@ export async function startLinodeResize(
         );
     }
     const region = server.location ?? "";
-    if (region && !isTypeAvailableInRegion(catalog, targetTypeId, region)) {
+    const location = findLinodeRegion(catalog, region);
+    if (!location || location.status !== "ok") {
+        throw Object.assign(new Error("This region is unavailable."), { statusCode: 409 });
+    }
+    if (!isTypeAvailableInRegion(catalog, targetTypeId, region)) {
         throw Object.assign(
-            new Error(`${plan.label} is out of stock in this region.`),
+            new Error("This plan is out of stock in this region."),
             { statusCode: 409 }
         );
     }
 
     const price = resolveLinodePlanPrice(plan, region);
     const backupsHourly = backupsEnabledFor(server) ? price.backupsHourlyUSD ?? 0 : 0;
-    if (backupsEnabledFor(server) && !(backupsHourly > 0)) {
+    if (backupsEnabledFor(server) && (!location.capabilities.includes("Backups") || !(backupsHourly > 0))) {
         throw Object.assign(new Error("Backup pricing is unavailable for this plan."), { statusCode: 409 });
     }
     const newHourlyRate = Number((price.hourlyUSD + backupsHourly).toFixed(5));
+    if (!(price.hourlyUSD > 0) || !Number.isFinite(newHourlyRate)) {
+        throw Object.assign(new Error("Pricing is unavailable for this plan."), { statusCode: 409 });
+    }
 
     await LinodeClient.post(`/linode/instances/${linodeId}/resize`, {
         type: targetTypeId,
@@ -249,10 +262,12 @@ interface VmMetricsWire {
         mem_used: number;
         mem_total: number;
         mem_pct: number;
-        disk_read: number;
+        disk_read: number | null;
+        disk_iops?: number | null;
+        sample_status: "observed" | "waiting" | "unavailable";
         disk_write: number;
-        net_in: number;
-        net_out: number;
+        net_in: number | null;
+        net_out: number | null;
         uptime: number;
         status: string;
         timestamp: string;
@@ -261,9 +276,10 @@ interface VmMetricsWire {
         time: number;
         cpu: number;
         mem_pct: number;
-        net_in: number;
-        net_out: number;
-        disk_read: number;
+        net_in: number | null;
+        net_out: number | null;
+        disk_read: number | null;
+        disk_iops?: number | null;
         disk_write: number;
     }>;
 }
@@ -286,7 +302,8 @@ export async function getLinodeMetricsResponse(
 
     // Redis-cache the upstream fetch: Linode stats move every ~5 min while the
     // dashboard polls every 15 s — no reason to hammer the API (or its 429s).
-    const cacheKey = `linode:metrics:v2:${linodeId}`;
+    const since = server.created_at ? Date.parse(server.created_at) : 0;
+    const cacheKey = `linode:metrics:v3:${server.id}:${linodeId}:${since}`;
     try {
         const { redis } = await import("@/lib/redis");
         const cached = await redis.get(cacheKey);
@@ -297,7 +314,8 @@ export async function getLinodeMetricsResponse(
 
     const [instance, stats] = await Promise.all([
         getLinodeInstance(linodeId),
-        LinodeClient.get<LinodeInstanceStats>(`/linode/instances/${linodeId}/stats`).catch((e) => {
+        LinodeClient.request<LinodeInstanceStats>("GET", `/linode/instances/${linodeId}/stats`, undefined,
+            { retry: false, timeout: 4500 }).catch((e) => {
             // Stats are optional decoration — never fail the whole metrics
             // response over them. Linode 400s while an instance is fresh,
             // offline, or has collected no samples yet, and that particular
@@ -312,7 +330,20 @@ export async function getLinodeMetricsResponse(
     ]);
 
     const memTotalBytes = Number(server.memory_mb || instance.specs?.memory || 0) * 1024 * 1024;
-    const history = instanceHistory(stats?.data, instance.specs.vcpus);
+    if (instance.id !== linodeId || !Number.isFinite(since)) throw new Error("Cannot verify monitoring target.");
+    const now = Date.now();
+    const legacy = instanceHistory(stats?.data, instance.specs.vcpus)
+        .filter(row => row.time * 1000 >= since && row.time * 1000 <= now);
+    const fresh = (time?: number) => time != null && now - time * 1000 <= 15 * 60_000;
+    const running = instance.status === "running";
+    let history: VmMetricsWire["history"] = legacy;
+    if (running && !fresh(legacy.at(-1)?.time)) {
+        const current = await monitorSamples(linodeId, { now, since });
+        // Never mix legacy block counts with operations per second in a series.
+        history = fresh(current.at(-1)?.time)
+            ? current.slice(-70).map(row => ({ ...row, mem_pct: 0, disk_read: null, disk_write: 0 }))
+            : [];
+    }
     const latest = history.at(-1);
     const response: VmMetricsWire = {
         ok: true,
@@ -321,10 +352,12 @@ export async function getLinodeMetricsResponse(
             mem_used: 0,
             mem_total: memTotalBytes,
             mem_pct: 0,
-            disk_read: latest?.disk_read ?? 0,
+            sample_status: latest ? "observed" : running && since > now - 15 * 60_000 ? "waiting" : "unavailable",
+            disk_read: latest?.disk_read ?? null,
+            ...(latest && "disk_iops" in latest && { disk_iops: latest.disk_iops }),
             disk_write: 0,
-            net_in: latest?.net_in ?? 0,
-            net_out: latest?.net_out ?? 0,
+            net_in: latest?.net_in ?? null,
+            net_out: latest?.net_out ?? null,
             uptime: 0,
             status: linodeStatusToVmStatus(instance.status),
             timestamp: new Date(latest ? latest.time * 1000 : Date.now()).toISOString(),

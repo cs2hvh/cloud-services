@@ -6,13 +6,25 @@ import { HOURS_IN_MONTH } from '@/lib/pricing/hours';
 import { formatPlanLabel } from '@/lib/pricing/plan-display';
 import type { ServerData } from './types';
 
-type Tier = 'shared' | 'dedicated';
+const families = { shared: 'Shared CPU', dedicated: 'Dedicated CPU', highmem: 'High Memory', premium: 'Premium CPU' } as const;
+type Tier = keyof typeof families;
+function family(plan: ResizePlan): Tier {
+  if (plan.class === 'highmem' || plan.class === 'premium') return plan.class;
+  return plan.tier;
+}
+function resizeTitle(plan: ResizePlan) {
+  const name = formatPlanLabel(plan.name);
+  return plan.generation && !name.toUpperCase().startsWith(plan.generation + ' ') ? plan.generation + ' ' + name : name;
+}
 type Props = { server: ServerData; onRefresh?: () => void };
 type Specs = { vcpu: number; memoryMB: number; diskGB: number };
 type ResizePlan = Specs & {
   slug: string;
   name: string;
   tier: Tier;
+  class?: string;
+  generation?: string | null;
+  available?: boolean | null;
   hourlyUSD: number;
   monthlyUSD: number;
   isCurrent: boolean;
@@ -79,7 +91,8 @@ function ResizePanel({ server, onRefresh }: Props) {
         if (!res.ok || !body?.ok || !body.current || !Array.isArray(body.plans)) throw new Error();
         if (controller.signal.aborted) return;
         setData(body);
-        setTier(body.current.tier === 'dedicated' ? 'dedicated' : 'shared');
+        const active = body.plans.find((p: ResizePlan) => p.isCurrent);
+        setTier(active ? family(active) : body.current.tier === 'dedicated' ? 'dedicated' : 'shared');
       } catch {
         if (!controller.signal.aborted) setLoadFailed(true);
       }
@@ -103,8 +116,8 @@ function ResizePanel({ server, onRefresh }: Props) {
   }
 
   const current = { vcpu: Number(server.cpu_cores), memoryMB: Number(server.memory_mb), diskGB: Number(server.disk_gb) };
-  const canSelect = (plan: ResizePlan) => plan.fits && !plan.isCurrent && validRate(plan) && plan.diskGB >= current.diskGB;
-  const plans = (data?.plans ?? []).filter(p => !p.isCurrent && p.tier === tier)
+  const canSelect = (plan: ResizePlan) => plan.available !== null && plan.available !== false && plan.fits && !plan.isCurrent && validRate(plan) && plan.diskGB >= current.diskGB;
+  const plans = (data?.plans ?? []).filter(p => !p.isCurrent && family(p) === tier)
     .sort((a, b) => a.vcpu - b.vcpu || a.memoryMB - b.memoryMB || a.hourlyUSD - b.hourlyUSD);
   const target = plans.find(p => p.slug === selected && canSelect(p));
 
@@ -191,12 +204,13 @@ function ResizePanel({ server, onRefresh }: Props) {
         <button type="button" onClick={reload} disabled={submitting} className={secondary}><RefreshCw size={14} />Refresh plans</button>
       </div>
       <div className="space-y-3 border-y border-white/10 bg-black/15 px-4 py-4 sm:px-6">
-        <div className="inline-flex max-w-full gap-1 rounded-lg border border-white/10 bg-[#090b0e] p-1" role="group" aria-label="CPU type">
-          {(['shared', 'dedicated'] as const).map(option => (
+        <div className="inline-flex flex-wrap max-w-full gap-1 rounded-lg border border-white/10 bg-[#090b0e] p-1" role="group" aria-label="CPU type">
+          {(Object.keys(families) as Tier[]).filter(option => option === 'shared' || option === 'dedicated' ||
+            data?.plans.some(p => family(p) === option)).map(option => (
             <button type="button" key={option} aria-pressed={tier === option} disabled={submitting}
               onClick={() => { setTier(option); select(''); }}
               className={`rounded-md px-3 py-2 text-xs font-medium transition-colors sm:text-sm ${tier === option ? 'bg-sky-400/15 text-sky-200' : 'text-zinc-400 hover:text-white'}`}>
-              {option === 'shared' ? 'Shared CPU' : 'Dedicated CPU'}
+              {families[option]}
             </button>
           ))}
         </div>
@@ -218,14 +232,14 @@ function ResizePanel({ server, onRefresh }: Props) {
                 {active && <Check size={12} />}
               </span>
               <span className="min-w-0">
-                <span className="block break-words font-medium">{formatPlanLabel(plan.name)}</span>
+                <span className="block break-words font-medium">{resizeTitle(plan)}</span>
                 <span className="mt-1 block text-xs leading-5 text-zinc-400">{specs(plan)}</span>
               </span>
               <span className="col-start-2 tabular-nums @min-[560px]:col-start-3 @min-[560px]:text-right">
                 {available ? <>
                   <span className="font-semibold">${plan.monthlyUSD.toFixed(2)}<span className="font-normal text-zinc-400">/month</span></span>
                   <span className="ml-2 text-xs text-zinc-400 @min-[560px]:ml-0 @min-[560px]:mt-1 @min-[560px]:block">${plan.hourlyUSD.toFixed(5)}/hour</span>
-                </> : <span className="block max-w-52 text-xs leading-5 text-amber-200/85">{plan.reason || 'Unavailable'}</span>}
+                </> : <span className="block max-w-52 text-xs leading-5 text-amber-200/85">{plan.reason || (plan.available === null ? 'Capacity unconfirmed' : 'Unavailable')}</span>}
               </span>
             </button>
           );
@@ -235,7 +249,7 @@ function ResizePanel({ server, onRefresh }: Props) {
       {target && (
         <div className="space-y-4 border-t border-sky-400/20 bg-sky-400/[0.04] p-5 sm:p-6">
           <h3 className="flex items-center gap-2 text-base font-semibold tracking-tight">
-            Review resize <ChevronRight size={16} className="shrink-0 text-sky-300" /><span className="min-w-0 break-words">{formatPlanLabel(target.name)}</span>
+            Review resize <ChevronRight size={16} className="shrink-0 text-sky-300" /><span className="min-w-0 break-words">{resizeTitle(target)}</span>
           </h3>
           <div className="space-y-1.5">
             <p className="text-zinc-300">{specs(target)}</p>

@@ -39,7 +39,9 @@ type Config = {
   devices: Record<string, { disk_id?: number | null; volume_id?: number | null } | null>;
 };
 type Addresses = {
-  ipv4: { public: Array<{ address: string; linode_id: number; reserved?: boolean; vpc_nat_1_1?: object }>;
+  ipv4: { public: Array<{
+      address: string; linode_id: number; region?: string; public?: boolean; reserved?: boolean; vpc_nat_1_1?: object;
+    }>;
     private: unknown[]; shared: unknown[]; reserved?: unknown[]; vpc?: unknown[] };
   ipv6: { global: unknown[] };
 };
@@ -86,6 +88,10 @@ export async function inspectAttachments(vm: Instance) {
   ]);
   const primary = ips.ipv4?.public?.[0];
   const simpleNetwork = "Only a single public network with no private, reserved, VPC or shared addresses is supported.";
+  // During a move, the instance's new address can appear before the
+  // address record changes region. Do not publish or bill that partial view.
+  check(primary && (primary.region === undefined || primary.region === vm.region) && primary.public !== false,
+    "The public address is not ready in this region.");
   check(primary && primary.linode_id === id && !primary.reserved && !primary.vpc_nat_1_1 &&
     isIPv4(primary.address) && vm.ipv4?.length === 1 && vm.ipv4[0] === primary.address &&
     ips.ipv4.public.length === 1 && ips.ipv4.private?.length === 0 && ips.ipv4.shared?.length === 0 &&
@@ -119,7 +125,7 @@ export async function inspectAttachments(vm: Instance) {
   }
   check(attached.size > 0 && attached.size === disks.length, "Every local disk must belong to the boot profile.");
   const layout = disks.map(d => `${d.filesystem}:${d.size}`).sort();
-  return { layout, profile: profile.id, ip: primary.address };
+  return { layout, profile: profile.id, ip: primary.address, addressRegion: primary.region };
 }
 
 export function checkSource(vm: Instance, source: ManagedVM) {

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { LinodeClient } from "@/lib/services/linode/client";
 import type { LinodeInstanceStats } from "@/lib/services/linode/types";
+import { monitorSamples } from "./providers/linode/observability";
 
 interface Rule {
   server_id: number;
@@ -83,7 +84,13 @@ export async function checkVmAlerts(db: SupabaseClient, now = Date.now()) {
       }
       if (rule.cpu_percent && vm.status === "running") {
         const stats = await LinodeClient.request<LinodeInstanceStats>("GET",path+"/stats",undefined,{timeout:4000,retry:false}).catch(()=>null);
-        const average = recentCPU(stats?.data?.cpu ?? [], vm.cpu_cores, now,Date.parse(vm.created_at));
+        const since = Date.parse(vm.created_at);
+        let average = recentCPU(stats?.data?.cpu ?? [], vm.cpu_cores, now, since);
+        if (average == null && now - since >= 10 * 60_000) {
+          const samples = await monitorSamples(vm.linode_id, { since, now, cpuOnly: true });
+          // Monitor already returns percentages normalized by vCPU count.
+          average = recentCPU(samples.map(row => [row.time * 1000, row.cpu]), 1, now, since);
+        }
         if (average == null) warnings.push("Waiting for recent CPU samples");
         else if (average >= rule.cpu_percent) alerts.push({ key:"cpu:"+date.slice(0,13),
           title:"High CPU usage", message:`CPU averaged ${average.toFixed(1)}% over the last 15 minutes.` });

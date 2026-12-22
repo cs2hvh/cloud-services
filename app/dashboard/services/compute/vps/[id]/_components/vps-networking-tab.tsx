@@ -72,8 +72,8 @@ export function VpsNetworkingTab({
   // History is sampled throughput on both providers. Proxmox status fields
   // are cumulative counters and cannot be compared with the sampled peak.
   const latest = history.at(-1);
-  const peakIn = Math.max(0, ...history.map(p => p.net_in));
-  const peakOut = Math.max(0, ...history.map(p => p.net_out));
+  const peakIn = Math.max(0, ...history.map(p => p.net_in ?? 0));
+  const peakOut = Math.max(0, ...history.map(p => p.net_out ?? 0));
 
   const [network, setNetwork] = useState<InstanceNetwork | null>(null);
   const [pending, setPending] = useState(false);
@@ -201,7 +201,7 @@ export function VpsNetworkingTab({
       </section>}
 
       {/* ── 03 · Throughput (only when running) ──────────── */}
-      {isRunning && metrics && latest && (
+      {isRunning && metrics && latest?.net_in != null && latest.net_out != null && (
         <section>
           <SectionHead
             num="03"

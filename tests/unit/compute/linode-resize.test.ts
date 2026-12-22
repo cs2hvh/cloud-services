@@ -29,6 +29,7 @@ vi.mock('@/lib/services/compute/providers/linode/create', () => ({ validateRootP
 vi.mock('@/lib/pricing/linode-catalog', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/pricing/linode-catalog')>(),
   getLinodeCatalog: async () => ({
+    regions: [{ id: "us-ord", status: "ok", capabilities: ["Backups"] }],
     regionsWithAvailabilityData: new Set(),
     plans: [{
       id: 'g6-standard-2', label: 'Standard 4GB', class: 'standard', vcpus: 2,

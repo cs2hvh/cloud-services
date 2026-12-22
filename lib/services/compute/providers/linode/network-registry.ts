@@ -8,6 +8,8 @@ import { LinodeClient } from "@/lib/services/linode/client";
 // deletion/migration interlocks. No row or included=false means disabled.
 // - vlan: {group: UUID} shared only across this customer's same-region servers.
 // - vpc: one /24 per customer/region, optional link on each included VM.
+//   {} uses the provider default. For a dedicated VPC interface policy see
+//   docs/compute/VPC-FIREWALL.md. Never provide a firewall exemption.
 // - private_ipv4, public_ipv4, upgrade: {}. Public addresses require upstream quota.
 // - lb_node: {balancer: number, listener: number, port: number, binding: UUID}.
 //   Approve an existing customer listener with backend port 80, 443, 8080 or 8443.
@@ -154,9 +156,10 @@ export async function execute(ctx: Context, key: string, action: string, plan: P
           /technical justification/i.test(String((e as { message?: string }).message))) {
         throw new NetworkError(409, "Additional public IPv4 addresses require prior approval. Contact support with your use case.");
       }
+      if (plan.kind === "vpc_link" && e instanceof NetworkError) throw e;
       if (status === 400 && plan.kind === "vpc_link" && plan.method === "POST" &&
           /no default firewall/i.test(String((e as { message?: string }).message))) {
-        throw new NetworkError(409, "A firewall is required for this VPC interface. Contact support to configure a default firewall before retrying.");
+        throw new NetworkError(409, "A firewall is required for this VPC interface. Contact support to configure a default firewall or a dedicated policy for this VM.");
       }
       throw new NetworkError(409, "This change was declined. Verify eligibility and current assignments.");
     }

@@ -3182,6 +3182,20 @@
       "ComputeResizePlan": {
         "type": "object",
         "properties": {
+          "generation": {
+            "type": "string",
+            "nullable": true,
+            "example": "G8"
+          },
+          "class": {
+            "type": "string",
+            "example": "dedicated"
+          },
+          "available": {
+            "type": "boolean",
+            "nullable": true,
+            "description": "Latest regional availability, null if unknown"
+          },
           "slug": {
             "type": "string",
             "description": "Plan slug — pass the type ID (with or without the linode: prefix) to POST .../resize",
@@ -3235,6 +3249,9 @@
           }
         },
         "required": [
+          "generation",
+          "class",
+          "available",
           "slug",
           "name",
           "tier",
@@ -3684,6 +3701,11 @@
       "ComputeType": {
         "type": "object",
         "properties": {
+          "generation": {
+            "type": "string",
+            "nullable": true,
+            "example": "G7"
+          },
           "id": {
             "type": "string",
             "description": "Type ID (use as `type` when creating instances)",
@@ -3768,18 +3790,29 @@
                 "monthly": {
                   "type": "number",
                   "example": 30.96
+                },
+                "backups_hourly": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "backups_monthly": {
+                  "type": "number",
+                  "nullable": true
                 }
               },
               "required": [
                 "region",
                 "hourly",
-                "monthly"
+                "monthly",
+                "backups_hourly",
+                "backups_monthly"
               ]
             },
             "description": "Regions where the price differs from the base price"
           }
         },
         "required": [
+          "generation",
           "id",
           "label",
           "class",
@@ -3802,7 +3835,34 @@
             }
           },
           "meta": {
-            "$ref": "#/components/schemas/PaginationMeta"
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer"
+              },
+              "availability": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "boolean"
+                  }
+                },
+                "description": "Region ID to type ID to observed stock. Missing pairs have no confirmed observation."
+              },
+              "availability_checked_at": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            },
+            "required": [
+              "total",
+              "availability",
+              "availability_checked_at"
+            ]
           }
         },
         "required": [
@@ -12310,7 +12370,7 @@
           }
         ],
         "summary": "Read historical instance measurements",
-        "description": "Request a previous UTC month within the server lifetime and monitoring retention period. CPU totals can exceed 100% on multi-core servers. Timestamps are Unix seconds. Traffic rates are measured in bytes per second.",
+        "description": "Request a completed UTC month within the server lifetime and monitoring retention period. Each report contains complete samples from one source. Legacy reports omit source and include aggregate CPU (possibly above 100%) and blocks written. When source is monitor, CPU is normalized to 0–100% and disk activity is measured in IOPS. Timestamps are Unix seconds and traffic rates are bytes per second.",
         "parameters": [
           {
             "schema": {
@@ -12342,53 +12402,125 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "type": "object",
-                      "properties": {
-                        "month": {
-                          "type": "string"
-                        },
-                        "start": {
-                          "type": "string"
-                        },
-                        "end_exclusive": {
-                          "type": "string"
-                        },
-                        "samples": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "time": {
-                                "type": "number"
-                              },
-                              "cpu_total_percent": {
-                                "type": "number"
-                              },
-                              "net_in_bytes_per_second": {
-                                "type": "number"
-                              },
-                              "net_out_bytes_per_second": {
-                                "type": "number"
-                              },
-                              "disk_blocks_written": {
-                                "type": "number"
-                              }
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "month": {
+                              "type": "string"
                             },
-                            "required": [
-                              "time",
-                              "cpu_total_percent",
-                              "net_in_bytes_per_second",
-                              "net_out_bytes_per_second",
-                              "disk_blocks_written"
-                            ]
-                          }
+                            "start": {
+                              "type": "string"
+                            },
+                            "end_exclusive": {
+                              "type": "string"
+                            },
+                            "samples": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "time": {
+                                    "type": "number"
+                                  },
+                                  "net_in_bytes_per_second": {
+                                    "type": "number",
+                                    "minimum": 0
+                                  },
+                                  "net_out_bytes_per_second": {
+                                    "type": "number",
+                                    "minimum": 0
+                                  },
+                                  "cpu_total_percent": {
+                                    "type": "number",
+                                    "minimum": 0
+                                  },
+                                  "disk_blocks_written": {
+                                    "type": "number",
+                                    "minimum": 0
+                                  }
+                                },
+                                "required": [
+                                  "time",
+                                  "net_in_bytes_per_second",
+                                  "net_out_bytes_per_second",
+                                  "cpu_total_percent",
+                                  "disk_blocks_written"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "month",
+                            "start",
+                            "end_exclusive",
+                            "samples"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "month": {
+                              "type": "string"
+                            },
+                            "start": {
+                              "type": "string"
+                            },
+                            "end_exclusive": {
+                              "type": "string"
+                            },
+                            "source": {
+                              "type": "string",
+                              "enum": [
+                                "monitor"
+                              ]
+                            },
+                            "samples": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "time": {
+                                    "type": "number"
+                                  },
+                                  "net_in_bytes_per_second": {
+                                    "type": "number",
+                                    "minimum": 0
+                                  },
+                                  "net_out_bytes_per_second": {
+                                    "type": "number",
+                                    "minimum": 0
+                                  },
+                                  "cpu_percent": {
+                                    "type": "number",
+                                    "minimum": 0,
+                                    "maximum": 100
+                                  },
+                                  "disk_iops": {
+                                    "type": "number",
+                                    "minimum": 0
+                                  }
+                                },
+                                "required": [
+                                  "time",
+                                  "net_in_bytes_per_second",
+                                  "net_out_bytes_per_second",
+                                  "cpu_percent",
+                                  "disk_iops"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "month",
+                            "start",
+                            "end_exclusive",
+                            "source",
+                            "samples"
+                          ],
+                          "additionalProperties": false
                         }
-                      },
-                      "required": [
-                        "month",
-                        "start",
-                        "end_exclusive",
-                        "samples"
                       ]
                     }
                   },

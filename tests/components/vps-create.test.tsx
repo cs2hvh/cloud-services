@@ -49,6 +49,29 @@ function selectPlan() {
 afterEach(() => { route.query = ""; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("Virtual machine deployment", () => {
+  it("filters equal-size dedicated plans by generation and removes invalid selection when stock changes", () => {
+    const local = { ...options, plans: [
+      { ...options.plans[0], id: "g7-dedicated-4-2", label: "Dedicated 4 GB", class: "dedicated", generation: "G7" },
+      { ...options.plans[1], id: "g8-dedicated-4-2", label: "Dedicated 4 GB", class: "dedicated", generation: "G8" },
+    ], availability: { "us-east": { "g7-dedicated-4-2": true, "g8-dedicated-4-2": true } } };
+    const { rerender } = render(<LinodeCreate options={local} />);
+    fireEvent.click(screen.getByRole("button", { name: "G8" }));
+    expect(screen.queryByRole("radio", { name: /G7 Dedicated/ })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "G8 Dedicated 4 GB" }));
+    expect(within(screen.getByRole("complementary")).getByText("$14.40")).toBeInTheDocument();
+    rerender(<LinodeCreate options={{ ...local, availability: { "us-east": { "g7-dedicated-4-2": true, "g8-dedicated-4-2": false } } }} />);
+    expect(screen.queryByRole("radio", { name: /G8 Dedicated/ })).toBeNull();
+    expect(screen.getByRole("radio", { name: /G7 Dedicated/ })).not.toBeChecked();
+    expect(within(screen.getByRole("complementary")).queryByText("$14.40")).toBeNull();
+  });
+
+  it("does not advertise unconfirmed regional capacity", () => {
+    render(<LinodeCreate options={{ ...options, availability: {} }} />);
+    expect(screen.queryByRole("radio", { name: "Shared 2 GB" })).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Available only" }));
+    expect(screen.getByRole("radio", { name: "Shared 2 GB" })).toBeDisabled();
+  });
+
   it("prefills only fresh OS catalog choices and requires explicit new credentials", async () => {
     const request = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) }));
     vi.stubGlobal("fetch", request);

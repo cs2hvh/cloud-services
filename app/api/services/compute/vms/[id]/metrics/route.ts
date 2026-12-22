@@ -93,7 +93,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
   const supabase = await createWorkerClient();
   const { data: server, error: dbError } = await supabase
     .from("servers")
-    .select("id, vmid, node, location, status, owner_id, provider, linode_id, memory_mb, details")
+    .select("id, vmid, node, location, status, owner_id, provider, linode_id, memory_mb, details, created_at")
     .eq("id", serverId)
     .eq("owner_id", user.id)
     .maybeSingle();
@@ -117,15 +117,16 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     try {
       const response = await getLinodeMetricsResponse({
         id: Number(server.id),
+        created_at: server.created_at,
         linode_id: server.linode_id as number,
         location: server.location as string | null,
         plan_slug: null,
         memory_mb: server.memory_mb as number | null,
         details: (server.details as Record<string, unknown> | null) ?? null,
       });
-      return Response.json(response);
+      return Response.json(response, { headers: { "Cache-Control": "private, no-store" } });
     } catch (err) {
-      console.error("[VM Metrics] Linode query failed:", err instanceof Error ? err.message : err);
+      console.error("[VM Metrics] Linode query failed", (err as { status?: number })?.status);
       return Response.json(
         { ok: false, error: "Failed to retrieve metrics from infrastructure" },
         { status: 502 }

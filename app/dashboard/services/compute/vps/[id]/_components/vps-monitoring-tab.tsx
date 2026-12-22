@@ -25,13 +25,13 @@ interface VpsMonitoringTabProps {
   onRefetch: () => void;
 }
 
-function byteMetric(bytes: number, perSecond = true) {
-  if (!Number.isFinite(bytes) || bytes < 0) return '—';
+function byteMetric(bytes: number | null | undefined, perSecond = true) {
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return '—';
   return formatBytes(Math.round(bytes)) + (perSecond ? '/s' : '');
 }
 
-function blocksWritten(value: number) {
-  if (!Number.isFinite(value) || value < 0) return '—';
+function blocksWritten(value: number | null | undefined) {
+  if (value == null || !Number.isFinite(value) || value < 0) return '—';
   return `${value.toLocaleString('en-US', { maximumSignificantDigits: 5 })} ${value === 1 ? 'block' : 'blocks'}`;
 }
 
@@ -43,6 +43,11 @@ function sampleTime(seconds?: number) {
 }
 
 
+function operations(value?: number | null) {
+  return value != null && value >= 0 && Number.isFinite(value)
+    ? value.toLocaleString('en-US', { maximumSignificantDigits: 5 }) + ' IOPS' : '—';
+}
+
 type MonthlySample = MonthlyMetrics['samples'][number];
 const series = [
   { key: 'cpu_total_percent', label: 'Aggregate CPU', color: '#22d3ee', unit: '%' },
@@ -51,19 +56,28 @@ const series = [
   { key: 'disk_blocks_written', label: 'Disk writes', color: '#34d399', unit: 'blocks' },
 ] as const;
 
+const monitorSeries = [
+  { key: 'cpu_percent', label: 'CPU usage', color: '#22d3ee', unit: '%' },
+  series[1], series[2],
+  { key: 'disk_iops', label: 'Disk I/O', color: '#34d399', unit: 'IOPS' },
+] as const;
+type Metric = typeof series[number] | typeof monitorSeries[number];
+
 function utc(timestamp: number | string) {
   const date = typeof timestamp === 'string' ? new Date(timestamp) : new Date(Math.round(timestamp * 1000));
   return date.toISOString().replace('T', ' ').replace(/(\.000)?Z$/, ' UTC');
 }
 
 function downloadSamples(serverId: number, month: string, samples: MonthlySample[] | VMMetricsHistoryPoint[]) {
-  const header = month
+  const monitor = samples.length > 0 && 'disk_iops' in samples[0];
+  const header = month && !monitor
     ? 'time_utc,cpu_total_percent,net_in_bytes_per_second,net_out_bytes_per_second,disk_blocks_written'
-    : 'time_utc,cpu_percent,net_in_bytes_per_second,net_out_bytes_per_second,disk_blocks_written';
+    : 'time_utc,cpu_percent,net_in_bytes_per_second,net_out_bytes_per_second,' + (monitor ? 'disk_iops' : 'disk_blocks_written');
   const rows = samples.map(sample => {
     const values = 'cpu_total_percent' in sample
       ? series.map(s => sample[s.key])
-      : [sample.cpu, sample.net_in, sample.net_out, sample.disk_read];
+      : 'cpu_percent' in sample ? monitorSeries.map(s => sample[s.key])
+      : [sample.cpu, sample.net_in, sample.net_out, monitor ? sample.disk_iops : sample.disk_read];
     return [new Date(Math.round(sample.time * 1000)).toISOString(), ...values].join(',');
   });
   const urlApi = URL;
@@ -86,14 +100,16 @@ function ExportButton({ download }: { download: () => void }) {
   );
 }
 
-function MetricChart({ metric, samples, gap }: { metric: typeof series[number]; samples: MonthlySample[]; gap: number }) {
+function MetricChart({ metric, samples, gap }: { metric: Metric; samples: MonthlySample[]; gap: number }) {
   const first = samples[0].time;
   const span = samples[samples.length - 1].time - first;
+  const reading = (sample: MonthlySample) =>
+    metric.key in sample ? (sample as Record<string, number>)[metric.key] : NaN;
   let peak = 0;
   let sum = 0;
   for (const sample of samples) {
-    peak = Math.max(peak, sample[metric.key]);
-    sum += sample[metric.key];
+    peak = Math.max(peak, reading(sample));
+    sum += reading(sample);
   }
   const label = (value: number) => {
     const number = (n: number) => n.toLocaleString('en-US', { maximumSignificantDigits: 4 });
@@ -109,7 +125,7 @@ function MetricChart({ metric, samples, gap }: { metric: typeof series[number]; 
   const path = samples.map((sample, i) => {
     const start = !i || sample.time - samples[i - 1].time > gap;
     const x = span ? (sample.time - first) / span * 600 : 300;
-    const y = 92 - (peak ? sample[metric.key] / peak * 87 : 0);
+    const y = 92 - (peak ? reading(sample) / peak * 87 : 0);
     return `${start ? 'M' : 'L'}${x.toFixed(2)} ${y.toFixed(2)}${start ? 'h0' : ''}`;
   }).join('');
   return (
@@ -181,10 +197,12 @@ function MonthlyView({ id, month }: { id: number; month: string }) {
         <ExportButton download={() => downloadSamples(id, month, samples)} />
       </div>
       <p className="text-xs leading-relaxed text-white/60">
-        Each complete sample has equal weight. Missing intervals are excluded. CPU usage is summed across cores, so 100% represents one fully used core.
+        Each complete sample has equal weight. Missing intervals are excluded. {report.source === 'monitor'
+          ? 'CPU usage is normalized across cores. Disk I/O is measured in operations per second.'
+          : 'CPU usage is summed across cores, so 100% represents one fully used core.'}
       </p>
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        {series.map(metric => <MetricChart key={metric.key} metric={metric} samples={samples} gap={gap} />)}
+        {(report.source === 'monitor' ? monitorSeries : series).map(metric => <MetricChart key={metric.key} metric={metric} samples={samples} gap={gap} />)}
       </div>
       <div className="flex flex-wrap justify-between gap-2 text-xs tabular-nums text-white/55">
         <span>First sample · {utc(samples[0].time)}</span>
@@ -257,7 +275,9 @@ function CurrentMetrics({
     return (
       <div className="border border-white/[0.06] bg-[#111216] p-16 text-center">
         <AlertTriangle className="mx-auto h-10 w-10 text-amber-400/50 mb-4" />
-        <p role="status" className="text-white/60 text-sm mb-3">{error || 'Metrics are temporarily unavailable.'}</p>
+        <p role="status" className="text-white/60 text-sm mb-3">{error || (met?.sample_status === 'waiting'
+          ? 'Waiting for the first five-minute sample. This view refreshes automatically.'
+          : 'Metrics are temporarily unavailable.')}</p>
         {isLinode && (
           <p className="text-white/40 text-xs mb-3">Memory usage and uptime are not reported for this server type.</p>
         )}
@@ -276,10 +296,11 @@ function CurrentMetrics({
     { label: 'CPU', value: met.cpu, unit: '%', color: met.cpu > 80 ? '#ef4444' : met.cpu > 50 ? '#f59e0b' : '#06b6d4', unavailable: false },
     { label: 'Memory', value: met.mem_pct, unit: '%', color: met.mem_pct > 85 ? '#ef4444' : met.mem_pct > 60 ? '#f59e0b' : '#3b82f6', unavailable: isLinode },
   ];
+  const iops = isLinode && 'disk_iops' in met;
   const ioCards = [
     { key: 'net_in' as const, label: 'Network In', format: byteMetric, icon: ArrowUpDown, color: '#8b5cf6' },
     { key: 'net_out' as const, label: 'Network Out', format: byteMetric, icon: ArrowUpDown, color: '#a855f7' },
-    {
+    iops ? { key: 'disk_iops' as const, label: 'Disk I/O', format: operations, icon: HardDrive, color: '#34d399' } : {
       key: 'disk_read' as const, label: isLinode ? 'Disk writes' : 'Disk Read',
       format: isLinode ? blocksWritten : byteMetric, icon: HardDrive, color: '#34d399',
     },
@@ -391,18 +412,21 @@ function CurrentMetrics({
                 : [{ key: 'mem_pct' as const, label: 'Memory %', color: '#3b82f6', max: 100 }]),
               ...ioCards.map((card) => ({ ...card, max: null })),
             ]).map((chart) => {
-              const values = hist.map((h) => h[chart.key]);
-              if (values.some((v) => !Number.isFinite(v) || v < 0)) return null;
+              const values = hist.map(h => h[chart.key] ?? NaN);
+              if (!values.some(v => Number.isFinite(v) && v >= 0)) return null;
               const lastValue = values[values.length - 1];
-              const maxVal = chart.max ?? Math.max(...values, 1);
+              const maxVal = chart.max ?? Math.max(...values.filter(Number.isFinite), 1);
               const w = 400;
               const h2 = 64;
+              const start = hist[0].time;
+              const span = Math.max(1, hist[hist.length - 1].time - start);
               const points = values.map((v, i) => {
-                const x = (i / (values.length - 1)) * w;
+                if (!Number.isFinite(v) || v < 0) return '';
+                const x = (hist[i].time - start) / span * w;
                 const y = h2 - (Math.min(v, maxVal) / maxVal) * (h2 - 4);
-                return `${x},${y}`;
+                const separated = !i || !Number.isFinite(values[i - 1]) || (isLinode && hist[i].time - hist[i - 1].time > 450);
+                return (separated ? 'M' : 'L') + x + ',' + y + (separated ? 'h0' : '');
               }).join(' ');
-              const areaPoints = `0,${h2} ${points} ${w},${h2}`;
               return (
                 <div key={chart.key} className="border border-white/[0.06] bg-[#111216] p-4">
                   <div className="flex items-center justify-between mb-3">
@@ -412,14 +436,7 @@ function CurrentMetrics({
                     </p>
                   </div>
                   <svg viewBox={`0 0 ${w} ${h2}`} className="w-full" preserveAspectRatio="none" style={{ height: 64 }}>
-                    <defs>
-                      <linearGradient id={`grad-${chart.key}`} x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor={chart.color} stopOpacity="0.3" />
-                        <stop offset="100%" stopColor={chart.color} stopOpacity="0" />
-                      </linearGradient>
-                    </defs>
-                    <polygon points={areaPoints} fill={`url(#grad-${chart.key})`} />
-                    <polyline points={points} fill="none" stroke={chart.color} strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                    <path d={points} fill="none" stroke={chart.color} strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
                   </svg>
                 </div>
               );

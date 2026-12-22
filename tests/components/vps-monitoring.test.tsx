@@ -19,6 +19,14 @@ const props = {
 };
 
 describe('VM monitoring', () => {
+  it('keeps modern disk IOPS separate from legacy block counts and hides missing traffic', () => {
+    const samples = props.history.map(h => ({ ...h, disk_iops: 1.25, disk_read: null, net_out: null }));
+    const { container } = render(<VpsMonitoringTab {...props} history={samples}
+      metrics={{ ...props.metrics, disk_iops: 1.25, disk_read: null, net_out: null }} />);
+    expect(screen.getAllByText('1.25 IOPS')).toHaveLength(2);
+    expect(container.textContent).not.toMatch(/Disk writes|blocks|NaN|undefined/);
+    expect(screen.getAllByText('Network Out')).toHaveLength(1);
+  });
   it('labels sampled traffic and blocks written consistently in cards and charts', () => {
     const { container } = render(<VpsMonitoringTab {...props} />);
     expect(screen.getAllByText('2 KB/s')).toHaveLength(2);
@@ -102,6 +110,18 @@ describe('Monthly VM observations', () => {
     choose('');
     expect(screen.getByText('CPU Usage')).toBeInTheDocument();
     expect(screen.queryByText('Sample mean')).toBeNull();
+  });
+
+  it('labels normalized historical data with the correct CPU and disk units', async () => {
+    const data = { ...report, source: 'monitor', samples: [{
+      time: readings[0].time, cpu_percent: 44, disk_iops: 2.25, net_in_bytes_per_second: 16, net_out_bytes_per_second: 12,
+    }] };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true, data }) }));
+    const { container } = render(<VpsMonitoringTab {...props} />);
+    choose('2026-03');
+    expect(await screen.findByText('2.25 IOPS')).toBeInTheDocument();
+    expect(screen.getByText('44%')).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/Aggregate CPU|blocks|NaN/);
   });
 
   it('handles empty, failed and retried monthly reads for stopped servers', async () => {

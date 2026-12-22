@@ -400,7 +400,7 @@ const VPSSelect = ({ computeOptions }: { computeOptions: ComputeOptions }) => {
                                             that would render it twice. */}
                                         <SelectValue placeholder="Select an OS" />
                                     </SelectTrigger>
-                                    <SelectContent className="border-white/[0.1] bg-[#111216] text-white">
+                                    <SelectContent className="vm-picker">
                                         {availableOS.map((os) => (
                                             <SelectItem key={os.id} value={os.id}>
                                                 <span className="flex items-center gap-2.5">

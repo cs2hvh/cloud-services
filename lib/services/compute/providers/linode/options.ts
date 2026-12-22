@@ -11,7 +11,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import {
     getLinodeCatalog,
-    isTypeAvailableInRegion,
+    capacityByRegion,
+    planGeneration,
     resolveLinodePlanPrice,
     type LinodeCatalogPlan,
 } from "@/lib/pricing/linode-catalog";
@@ -27,6 +28,7 @@ interface PlanPriceWire {
 
 export interface LinodePlanWire {
     id: string;
+    generation?: string | null;
     label: string;
     class: string;
     vcpus: number;
@@ -50,6 +52,7 @@ export interface LinodeComputeOptions {
         backups: boolean;
         metadata: boolean;
         available: boolean;
+        availabilityCheckedAt?: string | null;
     }>;
     images: Array<{
         id: string;
@@ -59,7 +62,7 @@ export interface LinodeComputeOptions {
         sizeMB: number;
     }>;
     plans: LinodePlanWire[];
-    /** regionId → typeId → available */
+    /** regionId → exact typeId → true/false. Omitted pairs have no confirmed observation. */
     availability: Record<string, Record<string, boolean>>;
     sshKeys: Array<{ id: string; label: string; fingerprint: string }>;
     sshKeysUnavailable: boolean;
@@ -107,11 +110,12 @@ export async function getLinodeOptionsResponse(
 
     const plans: LinodePlanWire[] = catalog.plans.map((plan) => {
         const regionOverrides: Record<string, PlanPriceWire> = {};
-        for (const rp of plan.regionPrices) {
-            regionOverrides[rp.id] = priceWire(plan, rp.id);
+        for (const id of new Set([...plan.regionPrices, ...(plan.backupsRegionPrices ?? [])].map(rp => rp.id))) {
+            if (catalog.regions.some(r => r.id === id)) regionOverrides[id] = priceWire(plan, id);
         }
         return {
             id: plan.id,
+            generation: planGeneration(plan.id),
             label: formatPlanLabel(plan.label),
             class: plan.class,
             vcpus: plan.vcpus,
@@ -124,18 +128,6 @@ export async function getLinodeOptionsResponse(
         };
     });
 
-    const availability: Record<string, Record<string, boolean>> = {};
-    for (const region of catalog.regions) {
-        availability[region.id] = {};
-        for (const plan of catalog.plans) {
-            availability[region.id][plan.id] = isTypeAvailableInRegion(
-                catalog,
-                plan.id,
-                region.id
-            );
-        }
-    }
-
     const options: LinodeComputeOptions = {
         provider: "linode",
         deployEnabled,
@@ -147,6 +139,7 @@ export async function getLinodeOptionsResponse(
             backups: r.capabilities.includes("Backups"),
             metadata: r.capabilities.includes("Metadata"),
             available: r.status === "ok",
+            availabilityCheckedAt: r.availabilityCheckedAt ?? null,
         })),
         images: catalog.images.map((i) => ({
             id: i.id,
@@ -156,7 +149,7 @@ export async function getLinodeOptionsResponse(
             sizeMB: i.sizeMB,
         })),
         plans,
-        availability,
+        availability: capacityByRegion(catalog),
         configurationsUnavailable: !!servers.error,
         configurations: (servers.data ?? []).map(server => {
             const typeId = String(server.plan_slug ?? "").replace(/^linode:/, "");
