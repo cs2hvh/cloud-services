@@ -35,7 +35,7 @@ export type Instance = {
 };
 type Disk = { id: number; status: string; size: number; filesystem: string; disk_encryption: string };
 type Config = {
-  id: number; linode_id: number; interfaces?: Array<{ purpose: string }>;
+  id: number; linode_id?: number; interfaces?: Array<{ purpose: string }>;
   devices: Record<string, { disk_id?: number | null; volume_id?: number | null } | null>;
 };
 type Addresses = {
@@ -92,7 +92,9 @@ export async function inspectAttachments(vm: Instance) {
     !ips.ipv4.reserved?.length && !ips.ipv4.vpc?.length && ips.ipv6?.global?.length === 0, simpleNetwork);
   check(!volumes.length && !policies.length && !balancers.length,
     "Attached volumes, firewalls or load balancers require a coordinated move. Contact support.");
-  check(profiles.length === 1 && profiles[0].linode_id === id && profiles[0].devices,
+  // The instance-scoped /configs collection normally omits the parent ID.
+  // A supplied parent must still agree with the already verified instance.
+  check(profiles.length === 1 && (profiles[0].linode_id === undefined || profiles[0].linode_id === id) && profiles[0].devices,
     "Only servers with one complete boot profile can be moved or copied here.");
   const profile = profiles[0];
   check(Number.isSafeInteger(profile.id) && profile.id > 0, "Boot profile information is unavailable.");

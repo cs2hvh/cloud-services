@@ -98,6 +98,33 @@ describe('Network action boundary and recovery', () => {
     expect(mocks.release).toHaveBeenCalledOnce();
   });
 
+  it('explains a provider approval requirement without retaining the rejected allocation', async () => {
+    mocks.grant.mockReturnValue({ data: [{ kind: 'public_ipv4', config: {} }] });
+    mocks.single.mockImplementation(() => ({ data: { id: mocks.insert.mock.calls[0][0].id } }));
+    mocks.request.mockResolvedValueOnce(vm).mockResolvedValueOnce(ips).mockRejectedValueOnce({
+      status: 400, message: 'Additional IPv4 addresses require technical justification.',
+    });
+    const response = await submit({ ...allocate, kind: 'public_ipv4' });
+    expect(response.status).toBe(409);
+    expect((await response.json()).message).toMatch(/prior approval/);
+    expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ state: 'removed' }));
+    expect(mocks.request.mock.calls.filter(([method]) => method === 'POST')).toHaveLength(1);
+  });
+
+  it('reports a missing VPC firewall without retrying with protection disabled', async () => {
+    mocks.single.mockResolvedValue({ data: { id: key } });
+    mocks.request.mockRejectedValueOnce({ status: 400, message: 'firewall_id: No default firewall has been defined for this interface type.' });
+    const plan: Plan = { kind: 'vpc_link', path: '/linode/instances/72/interfaces', method: 'POST', meta: {},
+      body: { vpc: { subnet_id: 12 } }, verify: vi.fn() };
+    await expect(execute(context(), key, 'attach_vpc', plan)).rejects.toMatchObject({
+      status: 409, message: expect.stringMatching(/default firewall/), uncertain: false,
+    });
+    expect(mocks.request).toHaveBeenCalledTimes(1);
+    expect(mocks.request.mock.calls[0][2]).not.toHaveProperty('firewall_id');
+    expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ state: 'removed' }));
+    expect(plan.verify).not.toHaveBeenCalled();
+  });
+
   it('does not replay or release ambiguous provider operations', async () => {
     mocks.grant.mockReturnValue({ data: [{ kind: 'private_ipv4', config: {} }] });
     mocks.single.mockImplementation(() => ({ data: { id: mocks.insert.mock.calls[0][0].id } }));

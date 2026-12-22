@@ -75,6 +75,30 @@ describe('VM interfaces', () => {
     expect(mocks.read).toHaveBeenCalledTimes(2);
   });
 
+  it('orders history locally without sending the unsupported provider sort header', async () => {
+    const entry = { created: '2026-02-01T08:00:00', version: 1, linode_id: 67, interface_data: { public: {} } };
+    mocks.read.mockResolvedValueOnce(vm).mockResolvedValueOnce({ interfaces: [] })
+      .mockResolvedValueOnce({}).mockResolvedValueOnce({ page: 1, pages: 2, results: 2, data: [entry] })
+      .mockResolvedValueOnce({ page: 2, pages: 2, results: 2, data: [
+        { ...entry, version: 2, created: '2026-02-04T08:00:00' },
+      ] });
+    const { data } = await (await request()).json();
+    expect(data.history).toMatchObject([{ version: 2, kind: 'Public' }, { version: 1, kind: 'Public' }]);
+    const [, path, , options] = mocks.read.mock.calls[3];
+    expect(path).toContain('/linode/instances/67/interfaces/history?');
+    expect(options).not.toHaveProperty('headers');
+    expect(mocks.read.mock.calls[4][1]).toBe(path + '&page=2');
+  });
+
+  it('keeps verified inventory available when version history is incomplete', async () => {
+    mocks.read.mockResolvedValueOnce(vm).mockResolvedValueOnce({ interfaces: [] })
+      .mockResolvedValueOnce({}).mockResolvedValueOnce({ page: 1, pages: 2, results: 2, data: [] })
+      .mockResolvedValueOnce({ page: 2, pages: 3, results: 3, data: [] });
+    const { data } = await (await request()).json();
+    expect(data.mode).toBe('instance');
+    expect(data.history).toBeNull();
+  });
+
   it('distinguishes empty inventory, partial failures and unreported interface generations', async () => {
     mocks.read.mockResolvedValueOnce(vm).mockResolvedValueOnce({ interfaces: [] })
       .mockRejectedValueOnce(new Error()).mockRejectedValueOnce(new Error());

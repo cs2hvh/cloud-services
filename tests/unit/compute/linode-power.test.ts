@@ -43,6 +43,15 @@ describe('power state confirmation', () => {
     await watcher;
   }
 
+  it('treats a busy destination immediately after migration as a conflict without replaying boot', async () => {
+    mocks.request.mockRejectedValueOnce({ code: 'INVALID', status: 400, message: 'Linode busy.' });
+    const response = await linodePower(db, { ...row, status: 'stopped' }, 'start');
+    expect(response).toMatchObject({ ok: false, code: 'INVALID_STATE', httpStatus: 409 });
+    expect(mocks.request).toHaveBeenCalledOnce();
+    expect(mocks.after).not.toHaveBeenCalled();
+    expect(query.update).not.toHaveBeenCalled();
+  });
+
   it('confirms shutdown only when the target instance is offline', async () => {
     mocks.request.mockResolvedValueOnce({}).mockResolvedValueOnce({ id: 72, status: 'offline' });
     expect(await linodePower(db, row, 'stop')).toEqual({ ok: true, status: 'stopped', pending: false });

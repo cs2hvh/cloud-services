@@ -113,6 +113,13 @@ const labels: Record<string, string> = {
   linode_create: "Server created", linode_boot: "Power on", linode_shutdown: "Shutdown",
   linode_reboot: "Restart", linode_resize: "Resize", linode_rebuild: "Rebuild",
   linode_migrate: "Migration", linode_clone: "Clone", linode_update: "Settings updated",
+  linode_migrate_datacenter: "Region migration", linode_migrate_datacenter_create: "Region migration requested",
+  linode_resize_create: "Resize requested", linode_resize_warm_create: "Warm resize requested",
+  linode_mutate_create: "Plan upgrade requested", linode_poweroff_on: "Power cycle",
+  linode_config_create: "Boot profile created", linode_config_update: "Boot profile updated",
+  linode_config_delete: "Boot profile removed", linode_addip: "IP allocated", linode_deleteip: "IP released",
+  disk_create: "Disk creation", disk_delete: "Disk removal", disk_update: "Disk update",
+  disk_duplicate: "Disk clone", disk_resize: "Disk resize", firewall_apply: "Firewall application",
   linode_mutate: "Plan upgrade", linode_reboot_pending: "Restart scheduled",
   linode_snapshot: "Snapshot", linode_backup: "Backup", linode_delete: "Deletion",
   backups_enable: "Backups enabled", backups_cancel: "Backups disabled", backups_restore: "Restore",
@@ -130,7 +137,7 @@ export async function getInstanceActivity(id: number, since: string) {
     .filter(event => event.entity?.type === "linode" && Number(event.entity.id) === id)
     .map(({ action, status, created, percent_complete, duration }) => ({
       action: Object.hasOwn(labels, action) ? labels[action] : "Server operation",
-      status: ["failed", "finished", "notification", "scheduled", "started", "successful"].includes(status) ? status : "unknown",
+      status: ["failed", "finished", "notification", "scheduled", "started", "in_progress", "completed", "successful"].includes(status) ? status : "unknown",
       created: /Z$|[+-]\d\d:\d\d$/i.test(created) ? created : created + "Z",
       progress: typeof percent_complete === "number" ? Math.max(0, Math.min(100, percent_complete)) : null,
       duration: typeof duration === "number" && duration >= 0 ? duration : null,

@@ -150,6 +150,14 @@ export async function execute(ctx: Context, key: string, action: string, plan: P
     const status = (e as { status?: number })?.status;
     if (!replied && status && [400, 401, 403, 404, 409, 422, 429].includes(status)) {
       await mark(previous ? "active" : "removed");
+      if (status === 400 && plan.kind === "public_ipv4" && plan.method === "POST" &&
+          /technical justification/i.test(String((e as { message?: string }).message))) {
+        throw new NetworkError(409, "Additional public IPv4 addresses require prior approval. Contact support with your use case.");
+      }
+      if (status === 400 && plan.kind === "vpc_link" && plan.method === "POST" &&
+          /no default firewall/i.test(String((e as { message?: string }).message))) {
+        throw new NetworkError(409, "A firewall is required for this VPC interface. Contact support to configure a default firewall before retrying.");
+      }
       throw new NetworkError(409, "This change was declined. Verify eligibility and current assignments.");
     }
     await mark("review", observed ? { provider_ref: observed } : {}).catch(() => undefined);

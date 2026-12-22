@@ -149,11 +149,28 @@ function recentVersions(payload: unknown, id: number, since: string): Revision[]
   return revisions.sort((a, b) => b.created.localeCompare(a.created)).slice(0, 10);
 }
 
-async function read(path: string, sorted = false) {
-  return LinodeClient.request<Raw>("GET", path, undefined, {
-    timeout: 5500, retry: false,
-    ...(sorted && { headers: { "X-Filter": JSON.stringify({ "+order_by": "created", "+order": "desc" }) } }),
-  });
+async function read(path: string) {
+  return LinodeClient.request<Raw>("GET", path, undefined, { timeout: 5500, retry: false });
+}
+
+async function readHistory(path: string) {
+  // The beta endpoint rejects ordering by creation time and may return the
+  // oldest rows first. Only rank complete, bounded results in recentVersions.
+  const url = path + "/interfaces/history?page_size=500";
+  const first = await read(url);
+  const pages = first.pages ?? 1;
+  if (!Array.isArray(first.data) || typeof pages !== "number" || !Number.isInteger(pages) ||
+      pages < 0 || pages > 3 || (first.page != null && first.page !== 1)) return null;
+  const data = [...first.data];
+  if (pages > 1) {
+    const rest = await Promise.all(Array.from({ length: pages - 1 }, (_, i) => read(url + "&page=" + (i + 2))));
+    for (const [index, page] of rest.entries()) {
+      if (page.page !== index + 2 || page.pages !== pages || page.results !== first.results || !Array.isArray(page.data)) return null;
+      data.push(...page.data);
+    }
+  }
+  if (first.results != null && first.results !== data.length) return null;
+  return { data };
 }
 
 // Some profile-interface collections use a bare array, others a page or
@@ -233,7 +250,7 @@ export async function readInterfaces(id: number, owner: string, createdAt: strin
   const [inventory, settings, versions] = await Promise.all([
     read(base + "/interfaces"),
     read(base + "/interfaces/settings").catch(() => null),
-    read(beta + base + "/interfaces/history?page_size=25", true).catch(() => null),
+    readHistory(beta + base).catch(() => null),
   ]);
   const routes = object(settings?.default_route);
   const list = Array.isArray(inventory) ? inventory : inventory.interfaces ?? inventory.data;

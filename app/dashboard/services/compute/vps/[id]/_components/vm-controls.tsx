@@ -79,13 +79,13 @@ export function ActivityTab({ server }: { server: ServerData }) {
         <ol className="divide-y divide-white/[.07] border-t border-white/[.08]">
           {rows.map((row, index) => (
             <li key={row.created + index} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-4">
-              <span className={`h-2 w-2 rounded-full ${row.status === 'failed' ? 'bg-rose-400' : row.status === 'finished' || row.status === 'successful' ? 'bg-emerald-400' : 'bg-sky-400'}`} />
+              <span className={`h-2 w-2 rounded-full ${row.status === 'failed' ? 'bg-rose-400' : ['finished', 'completed', 'successful'].includes(row.status) ? 'bg-emerald-400' : 'bg-sky-400'}`} />
               <div className="flex-1 min-w-32"><div className="text-sm font-semibold">{row.action}</div>
                 <time className={caption} dateTime={row.created}>{displayTime(row.created)}</time>
               </div>
               {row.duration != null && <span className="text-xs font-mono text-zinc-500">{Math.round(row.duration)}s</span>}
               <span className="rounded-md bg-white/5 px-2 py-1 capitalize text-xs text-zinc-200">
-                {row.status}{row.status === 'started' && row.progress != null ? ` · ${row.progress}%` : ''}
+                {row.status.replaceAll('_', ' ')}{['started','in_progress'].includes(row.status) && row.progress != null ? ` · ${row.progress}%` : ''}
               </span>
             </li>
           ))}

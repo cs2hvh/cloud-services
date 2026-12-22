@@ -69,6 +69,20 @@ describe('instance management', () => {
     expect(mocks.put).toHaveBeenCalledWith('/linode/instances/3/ips/203.0.113.1', { rdns: 'web.example.org' });
   });
 
+  it('maps regional transfer events and preserves their progress and completion states', async () => {
+    const event = { entity: { type: 'linode', id: 3 }, action: 'linode_migrate_datacenter' };
+    mocks.get.mockResolvedValueOnce({ data: [
+      { ...event, created: '2026-01-02T13:15:00', status: 'completed', percent_complete: 100 },
+      { ...event, created: '2026-01-02T13:14:00', status: 'in_progress', percent_complete: 91 },
+      { ...event, created: '2026-01-02T13:13:00', action: 'linode_migrate_datacenter_create', status: 'notification' },
+    ] });
+    expect(await getInstanceActivity(3, server.created_at)).toMatchObject([
+      { action: 'Region migration', status: 'completed', progress: 100 },
+      { action: 'Region migration', status: 'in_progress', progress: 91 },
+      { action: 'Region migration requested', status: 'notification' },
+    ]);
+  });
+
   it('strips account metadata, unrelated events and events before creation', async () => {
     const event = { action: 'linode_reboot', status: 'finished', created: '2026-01-01T12:00:00', username: 'operator', entity: { type: 'linode', id: 3 } };
     mocks.get.mockResolvedValueOnce({ data: [

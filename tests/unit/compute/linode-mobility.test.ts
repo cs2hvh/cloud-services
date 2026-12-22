@@ -62,7 +62,7 @@ function fixture(machine: typeof vm) {
     "": machine,
     "/ips": { ipv4: { public:[{address:machine.ipv4[0],linode_id:machine.id}], private:[], shared:[] }, ipv6:{global:[]} },
     "/volumes": list([]), "/nodebalancers": list([]), "/firewalls": list([]),
-    "/configs": list([{id:22,linode_id:machine.id,interfaces:[],devices:{sda:{disk_id:1}}}]),
+    "/configs": list([{id:22,interfaces:[],devices:{sda:{disk_id:1}}}]),
     "/disks": list([{id:1,size:25600,filesystem:"ext4",disk_encryption:"enabled",status:"ready"}]),
   } as Record<string,unknown>;
 }
@@ -120,6 +120,7 @@ describe("provider-assisted VM operations", () => {
   it("rejects private interfaces, extra disks, external volumes, firewall and incomplete reads",async()=>{
     for (const change of [
       {"/configs":list([{id:22,linode_id:187,interfaces:[{purpose:"vpc"}],devices:{sda:{disk_id:1}}}])},
+      {"/configs":list([{id:22,linode_id:999,interfaces:[],devices:{sda:{disk_id:1}}}])},
       {"/configs":list([{id:22,linode_id:187,interfaces:[],devices:{sda:{volume_id:2}}}])},
       {"/volumes": list([{id:55}])}, {"/firewalls":list([{id:1}])}, {"/nodebalancers":{data:[],pages:2,results:1}},
       {"/ips": {ipv4:{public:[{address:source.ip,linode_id:187}],private:[{}],shared:[]},ipv6:{global:[]}}},

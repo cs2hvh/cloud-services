@@ -85,6 +85,14 @@ async function submitPower(
     await LinodeClient.request("POST", `${path}/${ENDPOINT[action]}`, {}, { retry: false });
   } catch (error) {
     const code = (error as { code?: string })?.code;
+    // After a region move the destination can read as offline before the
+    // provider releases its job lock. This is a rejection, not an accepted boot.
+    if (code === "INVALID" && /\bbusy\b/i.test(String((error as { message?: string }).message))) {
+      return {
+        ok: false, code: "INVALID_STATE", httpStatus: 409,
+        message: "The server is finishing another operation. Wait for it to finish and refresh before retrying.",
+      };
+    }
     // An ambiguous failure can mean the provider accepted the request but
     // the response was lost. Observe it without ever resubmitting the job.
     if (code === "TIMEOUT" || code === "SERVER") followUp();
