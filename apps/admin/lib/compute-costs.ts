@@ -12,7 +12,7 @@ export type UpstreamRate = {
   id: string;
   hourly_usd: number | null;
   backups_hourly_usd: number | null;
-  region_prices: { id: string; hourly?: number }[] | null;
+  region_prices: { id: string; hourly?: number; backups_hourly?: number | null }[] | null;
   synced_at: string | null;
 };
 
@@ -31,7 +31,7 @@ export function computeCostSummary(rows: ComputeCostRow[], rates: UpstreamRate[]
     const plan = catalog.get((row.plan_slug ?? "").replace(/^linode:/, ""));
     const regional = plan?.region_prices?.find(price => price.id === row.location);
     const base = Number(regional?.hourly ?? plan?.hourly_usd);
-    const backup = row.backups_enabled ? Number(plan?.backups_hourly_usd) : 0;
+    const backup = row.backups_enabled ? Number(regional?.backups_hourly ?? plan?.backups_hourly_usd) : 0;
     const hourly = Number(row.hourly_cost);
     if (!plan || !row.location || typeof row.backups_enabled !== "boolean" ||
         !Number.isFinite(base + backup + hourly) || base <= 0 || hourly <= 0 ||
@@ -56,7 +56,7 @@ export function computeCostSummary(rows: ComputeCostRow[], rates: UpstreamRate[]
     excluded_state: otherState, negative_margin: negative, oldest_catalog_sync: oldestSync,
     hourly: totals(1), monthly: totals(HOURS_IN_MONTH), hours_per_month: HOURS_IN_MONTH,
     estimated_margin_pct: matched ? round(100 * (quoted - cost) / quoted) : null,
-    basis: "Matched VM quotes and current regional list prices plus base backup list prices. Stopped VMs are included.",
+    basis: "Matched VM quotes and current regional list prices including applicable backup rates. Stopped VMs are included.",
     exclusions: "Estimates exclude untracked VMs, unattached resources, transfer, credits, discounts, taxes and actual provider invoices. Missing meter and price counts can overlap.",
   };
 }

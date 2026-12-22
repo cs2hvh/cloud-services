@@ -29,7 +29,7 @@ async function main() {
   `);
   await pg.exec(fs.readFileSync(process.env.VM_LEASE_SQL || path.resolve(__dirname,'../../supabase/migrations/20261222145900_compute_vm_mutation_locks.sql'),'utf8'));
   const dbRow={id:7,provider:"linode",linode_id:91,status:"running",owner_email:"private@example.test",location:"east",plan_slug:"linode:small",billing_service_id:"private-meter",hourly_cost:0.05,backups_enabled:true};
-  const plans=[{ id:"small", hourly_usd:0.016, backups_hourly_usd:0.01, region_prices:[{id:"east", hourly:0.03}],synced_at:"2026-11-01T00:00:00Z" }];
+  const plans=[{ id:"small", hourly_usd:0.016, backups_hourly_usd:0.02, region_prices:[{id:"east", hourly:0.03, backups_hourly:0.01}],synced_at:"2026-11-01T00:00:00Z" }];
   const tables={servers:[dbRow],linode_types:plans,service_meters:[{service_id:"private-meter"}]};
   let authorized=false, events=[], destroy=0, requests=[], tasks=[], locked=0, releases=0, rpcDown=false, lookupDown=false;
   let currentStatus="shutting_down";
