@@ -49,6 +49,29 @@ function selectPlan() {
 afterEach(() => { route.query = ""; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("Virtual machine deployment", () => {
+  it("links the deployment progress to the form and removes a hidden quote when searching", () => {
+    render(<LinodeCreate options={options} />);
+    const progress = screen.getByRole("navigation", { name: "Deployment progress" });
+    const links = within(progress).getAllByRole<HTMLAnchorElement>("link");
+    expect(links.map(link => link.hash)).toEqual(["#vm-source", "#vm-hardware", "#vm-details", "#vm-access"]);
+    for (const link of links) expect(document.querySelector(link.hash)).toBeInTheDocument();
+    expect(links[1]).toHaveAttribute("aria-current", "step");
+    fireEvent.click(screen.getByRole("radio", { name: "Shared 2 GB" }));
+    expect(links[2]).toHaveAttribute("aria-current", "step");
+    const summary = within(screen.getByRole("complementary"));
+    expect(summary.getByText("0.01000")).toBeInTheDocument();
+    const search = screen.getByRole("searchbox", { name: "Filter plans" });
+    fireEvent.change(search, { target: { value: "4 GB RAM" } });
+    expect(screen.queryByRole("radio", { name: "Shared 2 GB" })).toBeNull();
+    expect(screen.getByRole("radio", { name: "Shared 4 GB" })).not.toBeChecked();
+    expect(summary.queryByText("0.01000")).toBeNull();
+    expect(links[1]).toHaveAttribute("aria-current", "step");
+    fireEvent.change(search, { target: { value: "no matches" } });
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(search).toHaveValue("");
+    expect(screen.getByRole("radio", { name: "Shared 2 GB" })).not.toBeChecked();
+  });
+
   it("filters equal-size dedicated plans by generation and removes invalid selection when stock changes", () => {
     const local = { ...options, plans: [
       { ...options.plans[0], id: "g7-dedicated-4-2", label: "Dedicated 4 GB", class: "dedicated", generation: "G7" },

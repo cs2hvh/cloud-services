@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
     ArrowRight,
     Check,
-    ChevronLeft,
+    Search,
     Eye,
     EyeOff,
     KeyRound,
@@ -67,7 +67,8 @@ const SERIF_STYLE: React.CSSProperties = {
     fontFamily: "var(--font-nunito), system-ui, sans-serif",
 };
 const MONO = "font-[var(--font-geist-mono),ui-monospace,monospace]";
-const ACCENT = "#38bdf8";
+const ACCENT = "#0095FF";
+const PLAN_GRID = "@[760px]:grid-cols-[minmax(168px,1.6fr)_0.52fr_0.78fr_0.8fr_0.8fr_1fr_108px] gap-x-3";
 const ACCENT_BRIGHT = "#7dd3fc";
 
 const LABEL_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,62}[a-zA-Z0-9]$/;
@@ -89,7 +90,6 @@ const CLASS_TABS = COMPUTE_TIERS.map((t) => ({
     id: t.key,
     label: t.label,
     classes: t.classes as readonly string[],
-    blurb: t.blurb,
 }));
 
 // Continent grouping for the region dropdown.
@@ -116,8 +116,10 @@ function generationOf(plan: LinodePlanWire) {
 
 function planTitle(plan: LinodePlanWire) {
     const generation = generationOf(plan);
-    return generation && !plan.label.toUpperCase().startsWith(generation + " ")
-        ? generation + " " + plan.label : plan.label;
+    // Some high-memory plans arrive with a generic "Standard" display label.
+    const name = plan.class === "highmem" ? "High Memory " + ramGBLabel(plan.memoryMB) : plan.label;
+    return generation && !name.toUpperCase().startsWith(generation + " ")
+        ? generation + " " + name : name;
 }
 
 function formatTransfer(gb: number): string {
@@ -194,6 +196,7 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
     );
     const [cloudInit, setCloudInit] = useState(false);
     const [userData, setUserData] = useState("");
+    const [planQuery, setPlanQuery] = useState("");
     const [plansOrder, setPlansOrder] = useState("price");
     const [onlyAvailable, setOnlyAvailable] = useState(true);
     const [generationFilter, setGenerationFilter] = useState("");
@@ -212,6 +215,7 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
         setSelectedImage(config.image);
         setClassTab(config.family);
         setSelectedTypeId(config.type);
+        setPlanQuery("");
         setMinMemory(0);
         setOnlyAvailable(true);
         setGenerationFilter("");
@@ -253,10 +257,8 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
 
     const regionStock = availability[selectedRegion] ?? {};
     const confirmed = (plan: LinodePlanWire) => !!selectedRegionInfo?.available && regionStock[plan.id] === true;
-    const regionCount = options.plans.filter(confirmed).length;
     const tab = CLASS_TABS.find(item => item.id === classTab) ?? CLASS_TABS[0];
     const tabPlans = options.plans.filter(plan => tab.classes.includes(plan.class));
-    const stockCount = tabPlans.filter(confirmed).length;
     const generations = Array.from(new Set(tabPlans.filter(plan => !onlyAvailable || confirmed(plan))
         .map(generationOf).filter(Boolean))).sort((a, b) => Number(b.slice(1)) - Number(a.slice(1)));
     const generation = generations.includes(generationFilter) ? generationFilter : "";
@@ -284,7 +286,14 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
         if (!Number.isFinite(cost) || cost <= 0) return "Price unavailable";
         return null;
     };
+    const query = planQuery.trim().toLowerCase().replace(/\s+/g, "");
+    const matchesQuery = (value: string) => {
+        const normalized = value.toLowerCase().replace(/\s+/g, "");
+        return /^\d/.test(query) ? normalized.startsWith(query) : normalized.includes(query);
+    };
     const filteredPlans = tabPlans.filter(plan =>
+        (!query || [planTitle(plan), plan.vcpus + " vCPU", ramGBLabel(plan.memoryMB) + " RAM", plan.diskGB + " GB disk"]
+            .some(matchesQuery)) &&
         (!generation || generationOf(plan) === generation) && plan.memoryMB >= minMemory &&
         (!onlyAvailable || !selectedRegion || confirmed(plan))
     ).sort((a, b) => {
@@ -292,6 +301,7 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
         if (plansOrder === "cpu") return b.vcpus - a.vcpus;
         return planPriceFor(a, selectedRegion).hourlyUSD - planPriceFor(b, selectedRegion).hourlyUSD;
     });
+    const stockCount = filteredPlans.filter(confirmed).length;
     const selectedPlan = filteredPlans.find(p => p.id === selectedTypeId && !unavailableReason(p)) ?? null;
     const selectedPlanPrice = selectedPlan ? planPriceFor(selectedPlan, selectedRegion) : null;
     const backupAvailable = !!selectedRegionInfo?.backups && !!selectedPlanPrice &&
@@ -430,41 +440,65 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
 
     // ─── Section status pills ───────────────────────────────────
     const regionStatus = selectedRegionInfo?.available ? "done" : "idle";
-    const planStatus = selectedPlan ? "done" : selectedRegion ? "active" : "idle";
     const detailsStatus = labelValid ? "done" : label ? "active" : "idle";
     const securityStatus = passwordValid ? "done" : rootPass ? "active" : "idle";
+    const locationReady = Boolean(selectedRegionInfo?.available && (restore ? selection : selectedImageInfo) && (!reuse || preset.machine));
+    const steps = [
+        { target: "vm-source", name: "Source", title: restore ? "Backup & region" : "Region & image",
+            hint: locationReady ? [selectedRegionInfo?.label, restore ? selection?.server.name : selectedImageInfo?.label].join(" · ") : "Choose a source",
+            done: locationReady },
+        { target: "vm-hardware", name: "Compute", title: "Server plan",
+            hint: selectedPlan ? planTitle(selectedPlan) : "Choose hardware", done: !!selectedPlan },
+        { target: "vm-details", name: "Identity", title: "Server label",
+            hint: label.trim() || "Not set", done: labelValid },
+        { target: "vm-access", name: "Access", title: restore ? "Restored credentials" : "Password & SSH",
+            hint: restore ? (selection ? "From backup" : "Choose a backup") : !passwordValid ? "Not set"
+                : !cloudInitValid ? "Check cloud-init" : selectedKeyIds.length ? "Password and SSH" : "Password set",
+            done: restore ? !!selection : passwordValid && cloudInitValid },
+    ];
+    const activeStep = steps.findIndex(step => !step.done);
 
     return (
-        <div className="min-h-full bg-[#0a0a0b] text-white">
-            <div className="w-full min-w-0 px-4 py-5 sm:px-5 xl:px-6 xl:py-6">
-                <Link href="/dashboard/services/compute/vps"
-                    className="inline-flex items-center gap-1.5 text-[13px] text-white/60 hover:text-white mb-2">
-                    <ChevronLeft className="size-4" /> Virtual machines
-                </Link>
-                <h1 style={SERIF_STYLE} className="text-[26px] sm:text-[30px] tracking-tight text-white font-bold mb-5">
-                    Launch server
-                </h1>
+        <div className="relative min-h-full bg-[#08090b] text-white">
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0"
+                style={{
+                    backgroundImage: "radial-gradient(circle at 1px 1px, rgba(255,255,255,0.018) 1px, transparent 0)",
+                    backgroundSize: "28px 28px",
+                }} />
+            <div className="relative grid grid-cols-1 gap-7 px-4 py-5 sm:px-6 sm:py-6 lg:grid-cols-[minmax(0,1fr)_328px] xl:gap-10 2xl:grid-cols-[minmax(0,1fr)_360px]">
+                <div className="min-w-0 @container">
+                    <h1 className="text-[30px] sm:text-[34px] leading-[1.05] tracking-[-0.02em] text-white font-semibold">
+                        Launch <span style={SERIF_STYLE} className="text-[#0095FF] font-normal">server</span>
+                    </h1>
+                    <nav aria-label="Deployment progress" className="mt-4 mb-6 grid grid-cols-2 gap-y-4 border-y border-white/[0.07] py-3 @[620px]:grid-cols-4">
+                        {steps.map((step, index) => (
+                            <a key={step.target} href={`#${step.target}`} aria-current={index === activeStep ? "step" : undefined}
+                                className="group flex min-w-0 flex-col gap-1 px-3 odd:pl-0 even:border-l even:border-white/[0.08] focus-visible:outline-sky-400 @[620px]:px-4 @[620px]:odd:pl-4 @[620px]:first:pl-0 @[620px]:[&:not(:first-child)]:border-l @[620px]:border-white/[0.08]">
+                                <span className={`${MONO} text-[10.5px] tracking-[0.05em] ${step.done ? "text-[#4ade80]" : index === activeStep ? "text-[#0095ff]" : "text-white/50"}`}>
+                                    {step.done ? "✓ " : ""}{step.name}
+                                </span>
+                                <span className={`text-[13px] font-medium group-hover:text-sky-300 ${step.done || index === activeStep ? "text-white" : "text-white/60"}`}>{step.title}</span>
+                                <span className={`${MONO} truncate text-[11px] text-white/50`} title={step.hint}>{step.hint}</span>
+                            </a>
+                        ))}
+                    </nav>
+                    {!options.deployEnabled && (
+                        <div className="mb-5 border border-amber-500/25 bg-amber-500/[0.06] px-4 py-3 text-[13px] text-amber-300">
+                            New server deployments are temporarily unavailable. Existing servers are unaffected.
+                        </div>
+                    )}
 
-
-                {!options.deployEnabled && (
-                    <div className="mb-8 border border-amber-500/25 bg-amber-500/[0.06] rounded-[6px] px-4 py-3 text-[12.5px] text-amber-300">
-                        New server deployments are temporarily unavailable. Existing
-                        servers are unaffected — please check back shortly.
-                    </div>
-                )}
-
-                <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_clamp(316px,23vw,404px)] gap-5 items-start">
-                    {/* ─── LEFT: Sections ──────────────────────── */}
-                    <div className="min-w-0 space-y-4 @container">
-                        <fieldset className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2">
+                    <div id="vm-source" className="mb-3 flex scroll-mt-6 flex-wrap items-center justify-between gap-3">
+                        <h2 style={SERIF_STYLE} className="text-[22px] leading-tight tracking-[-0.015em] font-semibold">
+                            {restore ? "Backup source" : "Region & image"}
+                        </h2>
+                        <fieldset className="min-w-0 w-full @[720px]:w-auto">
                             <legend className="sr-only">Deployment source</legend>
-                            <span aria-hidden="true" className="hidden text-sm font-medium text-zinc-400 @[650px]:inline">Source</span>
-                            <div className="inline-flex w-full min-w-0 items-stretch rounded-lg border border-white/10 bg-[#111215] p-1 @[500px]:w-auto">
+                            <div className="inline-flex w-full min-w-0 items-stretch border border-white/[0.07] bg-[#111216] p-1">
                                 {SOURCES.map(option => (
                                     <label key={option.id}
-                                        className={`flex flex-1 cursor-pointer items-center justify-center whitespace-nowrap rounded-md px-2.5 py-2 text-[13px] font-medium transition-colors focus-within:ring-2 focus-within:ring-sky-400 @[500px]:px-4 ${option.id === source
-                                            ? "bg-[#2a2c31] text-white shadow-sm ring-1 ring-inset ring-white/[.07]"
-                                            : "text-zinc-400 hover:text-white"}`}>
+                                        className={`flex flex-1 cursor-pointer items-center justify-center whitespace-nowrap px-2.5 py-1.5 text-[12px] font-medium transition-colors focus-within:ring-2 focus-within:ring-sky-400 ${option.id === source
+                                            ? "bg-[#ededee] text-[#08090b]" : "text-white/65 hover:bg-white/[0.04] hover:text-white"}`}>
                                         <input type="radio" className="sr-only" name="deployment-source" aria-label={option.label}
                                             checked={option.id === source} onChange={() => {
                                                 setSource(option.id);
@@ -477,522 +511,565 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
                                 ))}
                             </div>
                         </fieldset>
-                        {reuse && (
-                            <div className="rounded-xl border border-white/10 bg-[#121214] p-4 sm:p-6">
-                                <h2 className="text-[17px] font-semibold">Use an existing configuration</h2>
-                                <p className="mt-1 mb-4 text-[13px] text-white/65 leading-relaxed">
-                                    Start with the same region, image and plan at current prices. This installs a fresh OS.
-                                    Files, credentials, IP addresses, cloud-init data and paid add-ons are excluded.
+                    </div>
+                    {reuse && (
+                        <div className="mb-4 border border-white/[0.07] bg-[#111216] p-4 sm:p-5">
+                            <h2 className="text-[17px] font-semibold">Use an existing configuration</h2>
+                            <p className="mt-1 mb-4 text-[13px] text-white/65 leading-relaxed">
+                                Start with the same region, image and plan at current prices. This installs a fresh OS.
+                                Files, credentials, IP addresses, cloud-init data and paid add-ons are excluded.
+                            </p>
+                            {options.configurationsUnavailable ? (
+                                <p role="alert" className="text-sm text-amber-200">Could not load your configurations. Refresh or choose an operating system.</p>
+                            ) : !options.configurations?.length ? (
+                                <p role="status" className="text-sm text-zinc-400">No eligible servers. Choose an operating system to start fresh.</p>
+                            ) : (
+                                <label className="block w-full">
+                                    <span className="mb-2 block text-[13px] font-medium">Configuration source</span>
+                                    <select className="w-full min-w-0 rounded-lg border border-white/15 bg-[#18191c] p-3 text-[13px] text-white focus-visible:outline-sky-400"
+                                        value={preset.machine ? configurationId : ""} onChange={event => applyPreset(event.target.value)}>
+                                        <option value="">Select a server</option>
+                                        {options.configurations.map(vm => <option key={vm.id} value={vm.id}>{vm.name} · #{vm.id}</option>)}
+                                    </select>
+                                </label>
+                            )}
+                            {configurationId && !preset.machine && options.configurations?.length ? (
+                                <p className="mt-3 text-sm text-amber-200" role="alert">This configuration is unavailable. Select another server.</p>
+                            ) : null}
+                            {preset.machine && (!preset.region || !preset.image || !preset.type) && (
+                                <p className="mt-3 text-sm text-amber-200" role="status">
+                                    Some original options are unavailable. Choose replacements below before you deploy.
                                 </p>
-                                {options.configurationsUnavailable ? (
-                                    <p role="alert" className="text-sm text-amber-200">Could not load your configurations. Refresh or choose an operating system.</p>
-                                ) : !options.configurations?.length ? (
-                                    <p role="status" className="text-sm text-zinc-400">No eligible servers. Choose an operating system to start fresh.</p>
-                                ) : (
-                                    <label className="block w-full">
-                                        <span className="mb-2 block text-[13px] font-medium">Configuration source</span>
-                                        <select className="w-full min-w-0 rounded-lg border border-white/15 bg-[#18191c] p-3 text-[13px] text-white focus-visible:outline-sky-400"
-                                            value={preset.machine ? configurationId : ""} onChange={event => applyPreset(event.target.value)}>
-                                            <option value="">Select a server</option>
-                                            {options.configurations.map(vm => <option key={vm.id} value={vm.id}>{vm.name} · #{vm.id}</option>)}
-                                        </select>
-                                    </label>
-                                )}
-                                {configurationId && !preset.machine && options.configurations?.length ? (
-                                    <p className="mt-3 text-sm text-amber-200" role="alert">This configuration is unavailable. Select another server.</p>
-                                ) : null}
-                                {preset.machine && (!preset.region || !preset.image || !preset.type) && (
-                                    <p className="mt-3 text-sm text-amber-200" role="status">
-                                        Some original options are unavailable. Choose replacements below before you deploy.
-                                    </p>
-                                )}
-                                {preset.machine && (
-                                    <Link href={`/dashboard/services/compute/vps/${preset.machine.id}#settings`}
-                                        className="mt-3 inline-block text-sm text-sky-300 hover:underline">
-                                        Need a disk copy? Check cloning options in server settings
-                                    </Link>
-                                )}
-                            </div>
-                        )}
-                        {restore ? <>
-                            <Section title="Your backups" status={selection ? "done" : "active"}
-                                statusLabel={selection ? "Selected" : "Choose backup"}
-                                desc="The original server stays in place. The new server has its own IP address and hourly charge.">
-                                <BackupPicker selection={selection} onSelect={setSelection} />
-                            </Section>
-                            <Section title="Region" status={regionStatus} statusLabel={selectedRegionInfo?.label ?? "From backup"}
-                                desc="A restore must use the backup's original region.">
-                                {selection && !selectedRegionInfo?.available
-                                    ? <p role="alert" className="text-sm text-amber-200">The original region is unavailable. Choose another backup.</p>
-                                    : <p className="text-sm text-white/80">{selectedRegionInfo?.label ?? "Select a restore point first."}</p>}
-                            </Section>
-                        </> : (
-                        <div className="grid min-w-0 @[750px]:grid-cols-2 gap-5 rounded-xl border border-white/10 bg-[#121316] p-4 sm:p-5">
-                            <div className="min-w-0">
-                                <h2 className="mb-3 flex items-center gap-2 text-[16px] font-semibold">
-                                    Region
-                                </h2>
-                                <Select value={selectedRegion} onValueChange={id => { setSelectedRegion(id); setGenerationFilter(""); }}>
-                                    <SelectTrigger aria-label="Region" className="data-[size=default]:h-11 w-full border-white/10 bg-[#1b1c20] text-white data-[placeholder]:text-white/60">
-                                        <SelectValue placeholder="Select a region" />
-                                    </SelectTrigger>
-                                    <SelectContent className="vm-picker">
-                                        {groupedRegions.map((group) => (
-                                            <SelectGroup key={group.label}>
-                                                <SelectLabel
-                                                    className={`${MONO} text-[11px] uppercase tracking-[0.14em] text-white/55`}
-                                                >
-                                                    {group.label}
-                                                </SelectLabel>
-                                                {group.regions.map((r) => (
-                                                    <SelectItem key={r.id} value={r.id} disabled={!r.available}>
-                                                        <span className="flex min-w-0 items-center gap-2">
-                                                            <RegionFlag region={r.country} name={r.label} size={16} />
-                                                            {r.label}{!r.available ? " · Unavailable" : ""}
-                                                            {r.available && <span className="text-xs text-white/65">
-                                                                {Object.keys(availability[r.id] ?? {}).length
-                                                                    ? options.plans.filter(plan => availability[r.id]?.[plan.id] === true).length + " plans"
-                                                                    : "Check capacity"}
-                                                            </span>}
-                                                            <span className={`${MONO} hidden sm:inline text-[10px] text-white/55`}>
-                                                                {r.id}
-                                                            </span>
-                                                        </span>
-                                                    </SelectItem>
-                                                ))}
-                                            </SelectGroup>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            </div>
-                            <div className="min-w-0">
-                                <div className="mb-3 flex items-center justify-between gap-2">
-                                    <h2 className="flex items-center gap-2 text-[16px] font-semibold">
-                                        Operating system
-                                    </h2>
-                                    <button type="button" onClick={() => setShowOlderImages(v => !v)}
-                                        className="text-xs text-sky-300 hover:text-sky-200">
-                                        {showOlderImages ? "Hide older images" : "Show older images"}
-                                    </button>
-                                </div>
-                                <Select value={selectedImage} onValueChange={setSelectedImage}>
-                                    <SelectTrigger aria-label="Distribution" className="data-[size=default]:h-11 w-full border-white/10 bg-[#1b1c20] text-white data-[placeholder]:text-white/60">
-                                        <SelectValue placeholder="Select an image" />
-                                    </SelectTrigger>
-                                    <SelectContent className="vm-picker">
-                                        {visibleImages.map((img) => (
-                                            <SelectItem key={img.id} value={img.id}>
-                                                <span className="flex items-center gap-2.5">
-                                                    <OsImg name={img.label} size={18} />
-                                                    {img.label}
-                                                    {img.deprecated && (
-                                                        <span className={`${MONO} text-[9px] uppercase tracking-[0.1em] text-amber-400/80`}>
-                                                            deprecated
-                                                        </span>
-                                                    )}
-                                                </span>
-                                            </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            </div>
+                            )}
+                            {preset.machine && (
+                                <Link href={`/dashboard/services/compute/vps/${preset.machine.id}#settings`}
+                                    className="mt-3 inline-block text-sm text-sky-300 hover:underline">
+                                    Need a disk copy? Check cloning options in server settings
+                                </Link>
+                            )}
                         </div>
-                        )}
-                        <Section
-                            title="Server plan"
-                            desc={selectedRegionInfo ? `${selectedRegionInfo.label} · ${hasCapacityData ? regionCount + " available plans" : "Capacity unconfirmed"}` : "Choose a region to view plans."}
-                            status={planStatus}
-                            statusLabel={stockLabel ? "Checked " + stockLabel : ""}
-                        >
-                            <div role="group" aria-label="Plan family"
-                                className="grid grid-cols-2 gap-x-3 border-b border-white/10 @[600px]:flex @[600px]:gap-x-7">
+                    )}
+                    {restore ? <>
+                        <Section title="Your backups" status={selection ? "done" : "active"}
+                            statusLabel={selection ? "Selected" : "Choose backup"}
+                            desc="The original server stays in place. The new server has its own IP address and hourly charge.">
+                            <BackupPicker selection={selection} onSelect={setSelection} />
+                        </Section>
+                        <Section title="Region" status={regionStatus} statusLabel={selectedRegionInfo?.label ?? "From backup"}
+                            desc="A restore must use the backup's original region.">
+                            {selection && !selectedRegionInfo?.available
+                                ? <p role="alert" className="text-sm text-amber-200">The original region is unavailable. Choose another backup.</p>
+                                : <p className="text-sm text-white/80">{selectedRegionInfo?.label ?? "Select a restore point first."}</p>}
+                        </Section>
+                    </> : (
+                    <div className="grid min-w-0 @[620px]:grid-cols-2 gap-4 border border-white/[0.07] bg-[#111216] p-4">
+                        <div className="min-w-0">
+                            <p className={`${MONO} mb-2 text-[10.5px] uppercase tracking-[0.14em] text-white/55`}>Region</p>
+                            <Select value={selectedRegion} onValueChange={id => { setSelectedRegion(id); setGenerationFilter(""); setPlanQuery(""); }}>
+                                <SelectTrigger aria-label="Region" className="data-[size=default]:h-10 w-full border-white/10 bg-[#1b1c20] text-white data-[placeholder]:text-white/60">
+                                    <SelectValue placeholder="Select a region" />
+                                </SelectTrigger>
+                                <SelectContent className="vm-picker">
+                                    {groupedRegions.map((group) => (
+                                        <SelectGroup key={group.label}>
+                                            <SelectLabel
+                                                className={`${MONO} text-[11px] uppercase tracking-[0.14em] text-white/55`}
+                                            >
+                                                {group.label}
+                                            </SelectLabel>
+                                            {group.regions.map((r) => (
+                                                <SelectItem key={r.id} value={r.id} disabled={!r.available}>
+                                                    <span className="flex min-w-0 items-center gap-2">
+                                                        <RegionFlag region={r.country} name={r.label} size={16} />
+                                                        {r.label}{!r.available ? " · Unavailable" : ""}
+                                                        {r.available && <span className="text-xs text-white/65">
+                                                            {Object.keys(availability[r.id] ?? {}).length
+                                                                ? options.plans.filter(plan => availability[r.id]?.[plan.id] === true).length + " plans"
+                                                                : "Check capacity"}
+                                                        </span>}
+                                                        <span className={`${MONO} hidden sm:inline text-[10px] text-white/55`}>
+                                                            {r.id}
+                                                        </span>
+                                                    </span>
+                                                </SelectItem>
+                                            ))}
+                                        </SelectGroup>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        <div className="min-w-0">
+                            <div className="mb-2 flex items-center justify-between gap-2">
+                                <p className={`${MONO} text-[10.5px] uppercase tracking-[0.14em] text-white/55`}>Operating system</p>
+                                <button type="button" onClick={() => setShowOlderImages(v => !v)}
+                                    className="text-[11px] leading-4 text-[#58b8ff] hover:text-sky-200">
+                                    {showOlderImages ? "Hide older images" : "Show older images"}
+                                </button>
+                            </div>
+                            <Select value={selectedImage} onValueChange={setSelectedImage}>
+                                <SelectTrigger aria-label="Distribution" className="data-[size=default]:h-10 w-full border-white/10 bg-[#1b1c20] text-white data-[placeholder]:text-white/60">
+                                    <SelectValue placeholder="Select an image" />
+                                </SelectTrigger>
+                                <SelectContent className="vm-picker">
+                                    {visibleImages.map((img) => (
+                                        <SelectItem key={img.id} value={img.id}>
+                                            <span className="flex items-center gap-2.5">
+                                                <OsImg name={img.label} size={18} />
+                                                {img.label}
+                                                {img.deprecated && (
+                                                    <span className={`${MONO} text-[9px] uppercase tracking-[0.1em] text-amber-400/80`}>
+                                                        deprecated
+                                                    </span>
+                                                )}
+                                            </span>
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                    </div>
+                    )}
+                    <section id="vm-hardware" className="mt-8 min-w-0 scroll-mt-6">
+                        <div className="mb-3 flex items-baseline justify-between gap-3">
+                            <h2 style={SERIF_STYLE} className="text-[22px] font-semibold leading-tight tracking-[-0.015em]">Select hardware</h2>
+                            <span className={`${MONO} text-[10.5px] uppercase tracking-[0.12em] text-white/55`} aria-live="polite">
+                                {filteredPlans.length} of {tabPlans.length} plans
+                            </span>
+                        </div>
+                        <div className="flex flex-wrap items-stretch gap-1.5 border border-white/[0.07] bg-[#111216] p-1.5">
+                            <div role="group" aria-label="Plan family" className="grid w-full grid-cols-2 gap-1 @[600px]:flex @[600px]:w-auto">
                                 {CLASS_TABS.map(item => {
                                     const family = options.plans.filter(plan => item.classes.includes(plan.class));
                                     if (!family.length) return null;
-                                    const count = family.filter(confirmed).length;
                                     const active = classTab === item.id;
                                     return (
                                         <button key={item.id} type="button" aria-pressed={active}
-                                            onClick={() => { setClassTab(item.id); setGenerationFilter(""); }}
-                                            className={`-mb-px flex items-center gap-2 border-b-2 pb-3 pt-2 text-sm font-medium transition-colors focus-visible:outline-sky-400 ${active
-                                                ? "border-sky-400 text-sky-300"
-                                                : "border-transparent text-zinc-400 hover:text-white"}`}>
+                                            onClick={() => { setClassTab(item.id); setGenerationFilter(""); setPlanQuery(""); }}
+                                            className={`flex items-center justify-between gap-2 whitespace-nowrap px-2.5 py-2 text-xs font-medium transition-colors focus-visible:outline-sky-400 ${active
+                                                ? "bg-[#ededee] text-[#08090b]" : "text-white/65 hover:bg-white/[0.04] hover:text-white"}`}>
                                             {item.label}
-                                            <span aria-hidden="true" className="text-xs font-normal tabular-nums text-zinc-500">{hasCapacityData ? count : "—"}</span>
+                                            <span aria-hidden="true" className={`${MONO} text-[10.5px] tabular-nums ${active ? "text-black/60" : "text-white/45"}`}>
+                                                {hasCapacityData ? family.filter(confirmed).length : "—"}
+                                            </span>
                                         </button>
                                     );
                                 })}
                             </div>
-                            <div className="my-4 flex flex-wrap items-center justify-between gap-3">
-                                {generations.length > 0 && (
-                                    <div role="group" aria-label="Hardware generation" className="flex items-center gap-0">
-                                        <span className="mr-3 text-[13px] text-zinc-400">Generation</span>
-                                        {["", ...generations].map(gen => (
-                                            <button type="button" key={gen} aria-pressed={gen === generation}
-                                                onClick={() => setGenerationFilter(gen)}
-                                                className={`-ml-px border border-white/10 px-3 py-2 text-xs font-medium tabular-nums first-of-type:rounded-l-md last:rounded-r-md ${gen === generation
-                                                    ? "bg-[#2d3036] text-white" : "text-zinc-400 hover:bg-white/[.05] hover:text-white"}`}>
-                                                {gen || "All"}
-                                            </button>
-                                        ))}
-                                    </div>
-                                )}
-                                <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-white/70">
-                                    <label className="inline-flex items-center gap-2 cursor-pointer">
-                                        <input type="checkbox" checked={onlyAvailable} onChange={e => setOnlyAvailable(e.target.checked)}
-                                            className="size-4 accent-sky-400" /> Available only
-                                    </label>
-                                    <div className="flex flex-wrap gap-2">
-                                        <select aria-label="Minimum memory" value={minMemory} onChange={e => setMinMemory(Number(e.target.value))}
-                                            className="rounded-md bg-[#18191c] border border-white/10 py-2 pl-2.5 pr-3 text-[13px] text-white/85">
-                                            <option value={0}>Any memory</option>
-                                            {[2, 4, 8, 16, 32, 64, 128].map(gb => <option key={gb} value={gb * 1024}>{gb} GB or more</option>)}
-                                        </select>
-                                        <select aria-label="Sort plans" value={plansOrder} onChange={e => setPlansOrder(e.target.value)}
-                                            className="rounded-md bg-[#18191c] border border-white/10 py-2 pl-2.5 pr-3 text-[13px] text-white/85">
-                                            <option value="price">Lowest price</option>
-                                            <option value="memory">Most memory</option>
-                                            <option value="cpu">Most vCPUs</option>
-                                        </select>
-                                    </div>
+                            <div className="flex min-w-[170px] flex-1 items-center gap-2 border-t border-white/[0.07] px-2 @[820px]:border-l @[820px]:border-t-0">
+                                <Search className="size-3.5 shrink-0 text-white/45" aria-hidden="true" />
+                                <input type="search" aria-label="Filter plans" value={planQuery}
+                                    onChange={event => setPlanQuery(event.target.value)}
+                                    placeholder="Filter by plan, CPU or RAM…"
+                                    className="min-w-0 flex-1 bg-transparent py-2 text-[12.5px] text-white placeholder:text-white/45 focus-visible:outline-sky-400" />
+                            </div>
+                        </div>
+                        <div className="my-3.5 flex flex-wrap items-center justify-between gap-3">
+                            {generations.length > 0 && (
+                                <div role="group" aria-label="Hardware generation" className="flex items-center gap-1">
+                                    <span className={`${MONO} mr-2 text-[10px] uppercase tracking-[0.1em] text-white/55`}>Generation</span>
+                                    {["", ...generations].map(gen => (
+                                        <button type="button" key={gen} aria-pressed={gen === generation}
+                                            onClick={() => setGenerationFilter(gen)}
+                                            className={`${MONO} border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${gen === generation
+                                                ? "border-[#0095ff]/50 bg-[#0095ff]/10 text-[#58b8ff]" : "border-transparent text-white/60 hover:bg-white/[0.05] hover:text-white"}`}>
+                                            {gen || "All"}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                            <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-white/70">
+                                <label className="inline-flex items-center gap-2 cursor-pointer">
+                                    <input type="checkbox" checked={onlyAvailable} onChange={e => setOnlyAvailable(e.target.checked)}
+                                        className="size-3.5 accent-[#0095ff]" /> Available only
+                                </label>
+                                <div className="flex flex-wrap gap-2">
+                                    <select aria-label="Minimum memory" value={minMemory} onChange={e => setMinMemory(Number(e.target.value))}
+                                        className="rounded-md border px-2.5 py-1.5 text-xs">
+                                        <option value={0}>Any memory</option>
+                                        {[2, 4, 8, 16, 32, 64, 128].map(gb => <option key={gb} value={gb * 1024}>{gb} GB or more</option>)}
+                                    </select>
+                                    <select aria-label="Sort plans" value={plansOrder} onChange={e => setPlansOrder(e.target.value)}
+                                        className="rounded-md border px-2.5 py-1.5 text-xs">
+                                        <option value="price">Lowest price</option>
+                                        <option value="memory">Most memory</option>
+                                        <option value="cpu">Most vCPUs</option>
+                                    </select>
                                 </div>
                             </div>
-                            <fieldset className="border border-white/10 rounded-lg overflow-hidden min-w-0">
-                                <legend className="sr-only">Available configurations</legend>
-                                <div className="hidden @[660px]:grid grid-cols-[1.4fr_1fr_1.25fr_1fr] gap-4 bg-[#19191c] px-4 py-2.5 text-[13px] font-medium text-white/60">
-                                    <span>Plan</span><span>CPU / RAM</span><span>Storage / Transfer</span><span className="text-right">Estimate</span>
+                        </div>
+                        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2 border-b border-white/[0.07] pb-2">
+                            <h3 className="text-[13px] font-semibold">{tab.label}{generation ? " · " + generation : ""}</h3>
+                            <span className={`${MONO} text-[11px] text-white/55`} title={stockLabel ? "Checked " + stockLabel : undefined}>
+                                {selectedRegionInfo?.label ?? "Choose a region"} · {hasCapacityData ? stockCount + " available" : "Capacity unconfirmed"}
+                            </span>
+                        </div>
+                        <fieldset className="min-w-0">
+                            <legend className="sr-only">Available configurations</legend>
+                            <div className={`${MONO} ${PLAN_GRID} hidden @[760px]:grid items-center px-3 pb-2 text-[10px] uppercase tracking-[0.12em] text-white/50`}>
+                                <span className="pl-7">Plan</span><span>vCPU</span><span>Memory</span><span>Disk</span>
+                                <span>Transfer</span><span>Capacity</span><span className="text-right">Hourly</span>
+                            </div>
+                            <div key={[selectedRegion, classTab, generation, minMemory, plansOrder, query].join(":")}
+                                className="max-h-[480px] overflow-y-auto border border-white/[0.07] bg-[#0f1115]">
+                                {filteredPlans.length === 0 && (
+                                    <div className="px-4 py-9 text-center text-[13px] text-white/60">
+                                        {!hasCapacityData ? "Availability has not been confirmed for this region."
+                                            : !tabPlans.some(confirmed) ? "This family is unavailable here. Choose another family or region."
+                                            : "No plans match the selected filters."}
+                                        {(minMemory > 0 || onlyAvailable || generation || planQuery) && (
+                                            <button type="button" onClick={() => {
+                                                setOnlyAvailable(tabPlans.some(confirmed)); setMinMemory(0); setGenerationFilter(""); setPlanQuery("");
+                                            }} className="ml-2 text-[#58b8ff] hover:underline">Clear filters</button>
+                                        )}
+                                    </div>
+                                )}
+                                {filteredPlans.map(plan => {
+                                    const price = planPriceFor(plan, selectedRegion);
+                                    const reason = unavailableReason(plan);
+                                    const checked = selectedPlan?.id === plan.id;
+                                    const transfer = plan.transferGB > 0 ? formatTransfer(plan.transferGB) : "None";
+                                    return (
+                                        <label key={plan.id}
+                                            className={`grid grid-cols-[minmax(0,1fr)_auto] ${PLAN_GRID} items-center gap-y-2 border-b border-white/[0.055] px-3 py-2.5 last:border-0 transition-colors focus-within:ring-1 focus-within:ring-inset focus-within:ring-[#0095ff] ${reason
+                                                ? "cursor-not-allowed text-white/55" : checked ? "bg-[#15181f] cursor-pointer" : "cursor-pointer hover:bg-white/[0.025]"}`}
+                                            style={checked ? { boxShadow: `inset 2px 0 0 ${ACCENT}` } : undefined}>
+                                            <span className="relative flex min-w-0 items-center gap-3">
+                                                <input type="radio" name="vm-plan" className="absolute left-0 size-3.5 cursor-inherit opacity-0" aria-label={planTitle(plan)} data-plan={plan.id}
+                                                    checked={checked} disabled={!!reason} onChange={() => setSelectedTypeId(plan.id)} />
+                                                <span aria-hidden="true" className={`flex size-3.5 shrink-0 items-center justify-center border ${checked ? "border-[#0095ff] bg-[#0095ff]" : "border-white/25"}`}>
+                                                    {checked && <Check className="size-2.5 text-white" strokeWidth={3} />}
+                                                </span>
+                                                <span className="min-w-0">
+                                                    <span className={`block text-[13px] font-semibold tracking-[-0.01em] ${checked ? "text-[#60bdff]" : ""}`}>{planTitle(plan)}</span>
+                                                    <span className={`${MONO} mt-0.5 block text-[10.5px] text-white/50`}>{formatNetOut(plan.networkOutMbps)} outbound</span>
+                                                </span>
+                                            </span>
+                                            <span className={`${MONO} hidden @[760px]:contents text-[12px] tabular-nums text-white/75`}>
+                                                <span>{plan.vcpus}</span>
+                                                <span>{ramGBLabel(plan.memoryMB)}</span>
+                                                <span>{plan.diskGB} GB</span>
+                                                <span>{transfer}</span>
+                                            </span>
+                                            <span className={`${MONO} hidden @[760px]:flex items-center gap-1.5 text-[11px] ${reason ? "text-amber-300/90" : "text-white/65"}`}>
+                                                <span aria-hidden="true" className={`h-[3px] w-3 shrink-0 ${reason ? "bg-zinc-600" : "bg-[#4ade80]"}`} />
+                                                {reason || "Available"}
+                                            </span>
+                                            <span className={`${MONO} text-right tabular-nums`}>
+                                                {reason ? <>
+                                                    <span className="hidden @[760px]:inline text-white/40">—</span>
+                                                    <span className="block max-w-28 text-xs text-amber-300 @[760px]:hidden">{reason}</span>
+                                                </> : <>
+                                                    <span className="block text-[13px] font-semibold">${price.hourlyUSD.toFixed(5)}<span className="text-[11px] font-normal text-white/55">/hr</span></span>
+                                                    <span className="block mt-0.5 text-[10.5px] text-white/55">${price.monthlyUSD.toFixed(2)} / mo</span>
+                                                </>}
+                                            </span>
+                                            <span className={`${MONO} col-span-2 pl-[26px] text-[11px] leading-5 text-white/60 @[760px]:hidden`}>
+                                                {plan.vcpus} vCPU · {ramGBLabel(plan.memoryMB)} RAM · {plan.diskGB} GB disk · {plan.transferGB > 0 ? transfer + " transfer" : "No transfer included"}
+                                            </span>
+                                        </label>
+                                    );
+                                })}
+                            </div>
+                        </fieldset>
+                    </section>
+
+                    {/* 04 Details */}
+                    <Section
+                        id="vm-details"
+                        title="Server details"
+                        desc="Choose a recognizable name. A short suffix is added for uniqueness."
+                        status={detailsStatus}
+                        statusLabel={labelValid ? label : "Name your server"}
+                    >
+                        <div className="w-full">
+                            <FieldLabel hint="3-64 chars · letters, numbers, . _ -">Label</FieldLabel>
+                            <Input
+                                aria-label="Server label"
+                                maxLength={64}
+                                value={label}
+                                onChange={(e) => setLabel(e.target.value)}
+                                placeholder={
+                                    !restore && selectedImageInfo
+                                        ? `${(selectedImageInfo.vendor || "server").toLowerCase()}-${selectedRegion || "region"}`
+                                        : "my-server"
+                                }
+                                className="h-11 border-white/[0.1] bg-[#111216] text-white placeholder:text-white/50"
+                            />
+                            {label && !labelValid && (
+                                <p className="mt-1.5 text-[11px] text-red-400/90">
+                                    Must be 3-64 characters of letters, numbers, dots, dashes or
+                                    underscores — starting and ending with a letter or number.
+                                </p>
+                            )}
+                        </div>
+                    </Section>
+
+                    {/* 05 Security */}
+                    <Section
+                        id="vm-access"
+                        title="Access"
+                        desc={restore ? "The restored server uses the login settings saved in the backup." : "Set a root password and optionally authorize up to 25 SSH keys."}
+                        status={restore ? (selection ? "done" : "idle") : securityStatus}
+                        statusLabel={restore ? "From backup" : passwordValid ? "Configured" : "Set credentials"}
+                    >
+                        {restore ? (
+                            <p className="rounded-lg border border-amber-400/25 bg-amber-400/5 p-4 text-[13px] leading-5 text-amber-100">
+                                Existing passwords, SSH keys and services on the backed-up disks may be active on first boot.
+                                Review access and scheduled jobs after restoring. Attached block storage is excluded.
+                                New keys and cloud-init cannot be applied during this restore.
+                            </p>
+                        ) : <>
+                        {/* SSH keys */}
+                        <div className="mb-6">
+                            <FieldLabel hint={`${selectedKeyIds.length} selected`}>SSH keys</FieldLabel>
+                            {options.sshKeysUnavailable && <p role="alert" className="mb-3 text-sm text-amber-200">Saved keys could not be loaded. Refresh to retry before deploying.</p>}
+                            {sshKeys.length === 0 && !options.sshKeysUnavailable ? (
+                                <div className="border border-dashed border-white/[0.12] rounded-[6px] px-4 py-5 text-center">
+                                    <KeyRound className="h-4 w-4 text-white/50 mx-auto mb-2" />
+                                    <p className={`${MONO} text-[11px] text-white/60 mb-3`}>
+                                        No SSH keys on your account yet.
+                                    </p>
+                                    <AddKeyButton onClick={() => setKeyDialogOpen(true)} />
                                 </div>
-                                <div key={[selectedRegion, classTab, generation, minMemory, plansOrder].join(":")} className="max-h-[430px] overflow-y-auto overscroll-contain">
-                                    {filteredPlans.length === 0 && (
-                                        <div className="p-6 text-center text-sm text-white/60">
-                                            {!hasCapacityData ? "Availability has not been confirmed for this region."
-                                                : !stockCount ? "This family is unavailable here. Choose another family or region."
-                                                : "No plans match the selected filters and deployment requirements."}
-                                            {(minMemory > 0 || onlyAvailable || generation) && (
-                                                <button type="button" onClick={() => { setOnlyAvailable(false); setMinMemory(0); setGenerationFilter(""); }}
-                                                    className="ml-2 text-sky-300 hover:underline">Clear filters</button>
-                                            )}
-                                        </div>
-                                    )}
-                                    {filteredPlans.map(plan => {
-                                        const price = planPriceFor(plan, selectedRegion);
-                                        const reason = unavailableReason(plan);
-                                        const checked = selectedPlan?.id === plan.id;
+                            ) : (
+                                <div className="border border-white/[0.07] rounded-[6px] overflow-hidden bg-[#0d0e12]">
+                                    {sshKeys.map((k) => {
+                                        const checked = selectedKeyIds.includes(k.id);
                                         return (
-                                            <label key={plan.id}
-                                                className={`grid grid-cols-[1fr_auto] @[660px]:grid-cols-[1.4fr_1fr_1.25fr_1fr] items-center gap-x-4 gap-y-2 border-t border-white/[0.065] px-4 py-3.5 text-[13px] transition-colors focus-within:ring-1 focus-within:ring-inset focus-within:ring-sky-400 ${reason
-                                                    ? "cursor-not-allowed text-white/60"
-                                                    : checked ? "bg-sky-400/[0.08] cursor-pointer" : "cursor-pointer hover:bg-white/[0.035]"}`}>
-                                                <span className="flex items-center gap-3 min-w-0">
-                                                    <input type="radio" name="vm-plan" className="size-4 shrink-0 accent-sky-400" aria-label={planTitle(plan)} data-plan={plan.id}
-                                                        checked={checked} disabled={!!reason} onChange={() => setSelectedTypeId(plan.id)} />
-                                                    <span className="min-w-0">
-                                                        <span className={`flex flex-wrap items-center gap-1.5 font-semibold ${checked ? "text-sky-300" : ""}`}>
-                                                            {generationOf(plan) && <span className="text-xs font-medium tabular-nums text-zinc-400">{generationOf(plan)}</span>}
-                                                            {plan.label.replace(/^G\d+\s+/i, "")}
-                                                        </span>
-                                                        <span className="block mt-1 text-xs text-white/55">{formatNetOut(plan.networkOutMbps)} outbound</span>
-                                                    </span>
+                                            <button
+                                                key={k.id}
+                                                aria-pressed={checked}
+                                                disabled={!checked && selectedKeyIds.length >= 25}
+                                                type="button"
+                                                onClick={() =>
+                                                    setSelectedKeyIds((prev) =>
+                                                        checked ? prev.filter((id) => id !== k.id) : [...prev, k.id]
+                                                    )
+                                                }
+                                                className="w-full flex items-center gap-3 px-4 py-3 border-b border-white/[0.05] last:border-b-0 hover:bg-[#14161b] transition-colors text-left"
+                                            >
+                                                <span
+                                                    className="h-4 w-4 rounded-[3px] border shrink-0 inline-flex items-center justify-center"
+                                                    style={{
+                                                        borderColor: checked ? ACCENT : "rgba(255,255,255,0.25)",
+                                                        background: checked ? ACCENT : "transparent",
+                                                    }}
+                                                >
+                                                    {checked && <Check className="h-3 w-3 text-white" />}
                                                 </span>
-                                                <span className="row-start-2 @[660px]:row-start-auto ml-7 @[660px]:ml-0 tabular-nums">
-                                                    {plan.vcpus} vCPU
-                                                    <span className="block mt-1 text-xs text-white/60">{ramGBLabel(plan.memoryMB)} RAM</span>
+                                                <span className="text-[12.5px] font-medium text-white truncate">{k.label}</span>
+                                                <span className={`${MONO} text-[10px] text-white/55 truncate ml-auto`}>
+                                                    {k.fingerprint}
                                                 </span>
-                                                <span className="row-start-2 @[660px]:row-start-auto text-right @[660px]:text-left tabular-nums">
-                                                    {plan.diskGB} GB disk
-                                                    <span className="block mt-1 text-xs text-white/60">{plan.transferGB > 0 ? formatTransfer(plan.transferGB) + " transfer" : "No transfer included"}</span>
-                                                </span>
-                                                <span className="col-start-2 row-start-1 @[660px]:col-start-auto @[660px]:row-start-auto text-right tabular-nums">
-                                                    {reason ? <span className="text-xs text-amber-300">{reason}</span> : <>
-                                                        <span className="font-semibold">${price.monthlyUSD.toFixed(2)}<span className="text-xs font-normal text-white/55"> /mo</span></span>
-                                                        <span className={`${MONO} mt-1 block text-[11px] text-white/60`}>${price.hourlyUSD.toFixed(5)}/hr</span>
-                                                    </>}
-                                                </span>
-                                            </label>
+                                            </button>
                                         );
                                     })}
-                                </div>
-                            </fieldset>
-                        </Section>
-
-                        {/* 04 Details */}
-                        <Section
-                            title="Details"
-                            desc="Choose a recognizable name. A short suffix is added for uniqueness."
-                            status={detailsStatus}
-                            statusLabel={labelValid ? label : "Name your server"}
-                        >
-                            <div className="w-full">
-                                <FieldLabel hint="3-64 chars · letters, numbers, . _ -">Label</FieldLabel>
-                                <Input
-                                    aria-label="Server label"
-                                    maxLength={64}
-                                    value={label}
-                                    onChange={(e) => setLabel(e.target.value)}
-                                    placeholder={
-                                        !restore && selectedImageInfo
-                                            ? `${(selectedImageInfo.vendor || "server").toLowerCase()}-${selectedRegion || "region"}`
-                                            : "my-server"
-                                    }
-                                    className="h-11 border-white/[0.1] bg-[#111216] text-white placeholder:text-white/50"
-                                />
-                                {label && !labelValid && (
-                                    <p className="mt-1.5 text-[11px] text-red-400/90">
-                                        Must be 3-64 characters of letters, numbers, dots, dashes or
-                                        underscores — starting and ending with a letter or number.
-                                    </p>
-                                )}
-                            </div>
-                        </Section>
-
-                        {/* 05 Security */}
-                        <Section
-                            title="Security"
-                            desc={restore ? "The restored server uses the login settings saved in the backup." : "Set a root password and optionally authorize up to 25 SSH keys."}
-                            status={restore ? (selection ? "done" : "idle") : securityStatus}
-                            statusLabel={restore ? "From backup" : passwordValid ? "Configured" : "Set credentials"}
-                        >
-                            {restore ? (
-                                <p className="rounded-lg border border-amber-400/25 bg-amber-400/5 p-4 text-[13px] leading-5 text-amber-100">
-                                    Existing passwords, SSH keys and services on the backed-up disks may be active on first boot.
-                                    Review access and scheduled jobs after restoring. Attached block storage is excluded.
-                                    New keys and cloud-init cannot be applied during this restore.
-                                </p>
-                            ) : <>
-                            {/* SSH keys */}
-                            <div className="mb-6">
-                                <FieldLabel hint={`${selectedKeyIds.length} selected`}>SSH keys</FieldLabel>
-                                {options.sshKeysUnavailable && <p role="alert" className="mb-3 text-sm text-amber-200">Saved keys could not be loaded. Refresh to retry before deploying.</p>}
-                                {sshKeys.length === 0 && !options.sshKeysUnavailable ? (
-                                    <div className="border border-dashed border-white/[0.12] rounded-[6px] px-4 py-5 text-center">
-                                        <KeyRound className="h-4 w-4 text-white/50 mx-auto mb-2" />
-                                        <p className={`${MONO} text-[11px] text-white/60 mb-3`}>
-                                            No SSH keys on your account yet.
-                                        </p>
+                                    <div className="px-4 py-2.5 bg-[#0a0b0e]">
                                         <AddKeyButton onClick={() => setKeyDialogOpen(true)} />
                                     </div>
-                                ) : (
-                                    <div className="border border-white/[0.07] rounded-[6px] overflow-hidden bg-[#0d0e12]">
-                                        {sshKeys.map((k) => {
-                                            const checked = selectedKeyIds.includes(k.id);
-                                            return (
-                                                <button
-                                                    key={k.id}
-                                                    aria-pressed={checked}
-                                                    disabled={!checked && selectedKeyIds.length >= 25}
-                                                    type="button"
-                                                    onClick={() =>
-                                                        setSelectedKeyIds((prev) =>
-                                                            checked ? prev.filter((id) => id !== k.id) : [...prev, k.id]
-                                                        )
-                                                    }
-                                                    className="w-full flex items-center gap-3 px-4 py-3 border-b border-white/[0.05] last:border-b-0 hover:bg-[#14161b] transition-colors text-left"
-                                                >
-                                                    <span
-                                                        className="h-4 w-4 rounded-[3px] border shrink-0 inline-flex items-center justify-center"
-                                                        style={{
-                                                            borderColor: checked ? ACCENT : "rgba(255,255,255,0.25)",
-                                                            background: checked ? ACCENT : "transparent",
-                                                        }}
-                                                    >
-                                                        {checked && <Check className="h-3 w-3 text-white" />}
-                                                    </span>
-                                                    <span className="text-[12.5px] font-medium text-white truncate">{k.label}</span>
-                                                    <span className={`${MONO} text-[10px] text-white/55 truncate ml-auto`}>
-                                                        {k.fingerprint}
-                                                    </span>
-                                                </button>
-                                            );
-                                        })}
-                                        <div className="px-4 py-2.5 bg-[#0a0b0e]">
-                                            <AddKeyButton onClick={() => setKeyDialogOpen(true)} />
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-
-                            {/* Root password */}
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full">
-                                <div>
-                                    <FieldLabel>Root password</FieldLabel>
-                                    <div className="relative">
-                                        <Input
-                                            type={showPassword ? "text" : "password"}
-                                            maxLength={128}
-                                            autoComplete="new-password"
-                                            aria-label="Root password"
-                                            value={rootPass}
-                                            onChange={(e) => setRootPass(e.target.value)}
-                                            placeholder="••••••••••••"
-                                            className="h-11 border-white/[0.1] bg-[#111216] text-white pr-10 placeholder:text-white/50"
-                                        />
-                                        <button
-                                            type="button"
-                                            onClick={() => setShowPassword((v) => !v)}
-                                            className="absolute right-3 top-1/2 -translate-y-1/2 text-white/55 hover:text-white/70 transition-colors"
-                                            aria-label={showPassword ? "Hide password" : "Show password"}
-                                        >
-                                            {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                                        </button>
-                                    </div>
                                 </div>
-                                <div>
-                                    <FieldLabel>Confirm password</FieldLabel>
+                            )}
+                        </div>
+
+                        {/* Root password */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full">
+                            <div>
+                                <FieldLabel>Root password</FieldLabel>
+                                <div className="relative">
                                     <Input
                                         type={showPassword ? "text" : "password"}
                                         maxLength={128}
                                         autoComplete="new-password"
-                                        aria-label="Confirm password"
-                                        value={rootPassConfirm}
-                                        onChange={(e) => setRootPassConfirm(e.target.value)}
+                                        aria-label="Root password"
+                                        value={rootPass}
+                                        onChange={(e) => setRootPass(e.target.value)}
                                         placeholder="••••••••••••"
-                                        className="h-11 border-white/[0.1] bg-[#111216] text-white placeholder:text-white/50"
+                                        className="h-11 border-white/[0.1] bg-[#111216] text-white pr-10 placeholder:text-white/50"
                                     />
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowPassword((v) => !v)}
+                                        className="absolute right-3 top-1/2 -translate-y-1/2 text-white/55 hover:text-white/70 transition-colors"
+                                        aria-label={showPassword ? "Hide password" : "Show password"}
+                                    >
+                                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                    </button>
                                 </div>
                             </div>
-                            <p className="mt-3 text-xs text-white/65">Use 11–128 characters with at least three of the four character types below.</p>
-                            <div className="mt-2 grid grid-cols-2 sm:grid-cols-3 gap-x-6 w-full">
-                                <ReqCheck ok={passwordChecks.length}>{PASSWORD_MIN_LENGTH}+ characters</ReqCheck>
-                                <ReqCheck ok={passwordChecks.upper}>Uppercase letter</ReqCheck>
-                                <ReqCheck ok={passwordChecks.lower}>Lowercase letter</ReqCheck>
-                                <ReqCheck ok={passwordChecks.number}>Number</ReqCheck>
-                                <ReqCheck ok={passwordChecks.special}>Special character</ReqCheck>
-                                <ReqCheck ok={passwordChecks.noRepeats}>No 4+ repeats</ReqCheck>
-                                <ReqCheck ok={rootPass.length > 0 && rootPass === rootPassConfirm}>
-                                    Passwords match
-                                </ReqCheck>
-                            </div>
-
-                            </>}
-                            {/* Disk encryption */}
-                            <div className="mt-6 w-full">
-                                <ToggleRow
-                                    checked={regionSupportsEncryption ? diskEncryption : false}
-                                    disabled={!regionSupportsEncryption}
-                                    onChange={setDiskEncryption}
-                                    title="Disk encryption"
-                                    subtitle={
-                                        regionSupportsEncryption
-                                            ? "Encrypt local disks at rest."
-                                            : "Unavailable in this region."
-                                    }
+                            <div>
+                                <FieldLabel>Confirm password</FieldLabel>
+                                <Input
+                                    type={showPassword ? "text" : "password"}
+                                    maxLength={128}
+                                    autoComplete="new-password"
+                                    aria-label="Confirm password"
+                                    value={rootPassConfirm}
+                                    onChange={(e) => setRootPassConfirm(e.target.value)}
+                                    placeholder="••••••••••••"
+                                    className="h-11 border-white/[0.1] bg-[#111216] text-white placeholder:text-white/50"
                                 />
-                            </div>
-                        </Section>
-
-                        {/* 06 Add-ons */}
-                        <Section
-                            title="Add-ons"
-                            desc="Optional extras billed alongside your server."
-                            status={includeBackups ? "done" : "idle"}
-                            statusLabel={includeBackups ? "Backups on" : "Optional"}
-                        >
-                            <div className="w-full">
-                                <ToggleRow
-                                    checked={includeBackups}
-                                    disabled={!backupAvailable}
-                                    onChange={setBackupsEnabled}
-                                    title="Backups"
-                                    subtitle={
-                                        !selectedPlan
-                                            ? "Select a plan to see backup pricing."
-                                            : !backupAvailable || selectedPlanPrice?.backupsHourlyUSD == null
-                                                ? "Unavailable for this plan and region."
-                                                : `Automatic backups and manual snapshots · $${selectedPlanPrice.backupsMonthlyUSD?.toFixed(2)}/mo ($${selectedPlanPrice.backupsHourlyUSD.toFixed(5)}/hr).`
-                                    }
-                                />
-                            </div>
-                        </Section>
-                        {!restore && (
-                        <Section title="First boot"
-                            desc="Run cloud-init when the operating system starts for the first time."
-                            status={!cloudInit ? "idle" : cloudInitValid ? "done" : "active"}
-                            statusLabel={!cloudInit ? "Optional" : cloudInitValid ? "Configured" : "Needs review"}>
-                            <ToggleRow title="Cloud-init user data" checked={cloudInit}
-                                disabled={!supportsCloudInit && !cloudInit}
-                                onChange={setCloudInit}
-                                subtitle={supportsCloudInit
-                                    ? "Image compatibility is verified before any funds are reserved."
-                                    : "Choose another region to use cloud-init."} />
-                            {cloudInit && (
-                                <div className="mt-4">
-                                    <div className="mb-2 flex items-center justify-between gap-3 text-[13px]">
-                                        <label htmlFor="vm-user-data" className="font-medium">User data</label>
-                                        <button type="button"
-                                            className="text-xs text-sky-300 hover:underline disabled:text-white/60 disabled:no-underline"
-                                            disabled={!!userData}
-                                            onClick={() => setUserData("#cloud-config\ntimezone: UTC\n")}>
-                                            Insert example
-                                        </button>
-                                    </div>
-                                    <textarea id="vm-user-data" autoComplete="off" spellCheck={false}
-                                        value={userData} onChange={e => setUserData(e.target.value)}
-                                        placeholder={"#cloud-config\ntimezone: UTC"} rows={7}
-                                        className={`${MONO} block w-full rounded-lg bg-[#0a0a0b] border border-white/15 p-4 text-[13px] leading-relaxed text-white/90 focus:outline-none focus:border-sky-400`} />
-                                    <div className="mt-2 flex justify-between items-start gap-3 text-xs leading-5 text-white/60">
-                                        <span>Paste plain text. Keep passwords and private keys out of user data.</span>
-                                        <span className={`${MONO} shrink-0`}>{new TextEncoder().encode(userData).length} bytes</span>
-                                    </div>
-                                    {!supportsCloudInit && <p role="alert" className="mt-2 text-sm text-amber-300">
-                                        Turn off cloud-init or choose a region that supports it.
-                                    </p>}
-                                </div>
-                            )}
-                        </Section>
-                        )}
-                    </div>
-
-                    {/* Price and configuration stay visible while the form scrolls. */}
-                    <aside className="min-w-0 xl:sticky xl:top-5 self-start">
-                        <div className="rounded-xl border border-white/10 bg-[#121214] overflow-hidden">
-                            <header className="px-5 py-4 border-b border-white/10">
-                                <h2 className="text-base font-semibold tracking-tight text-white">Deployment summary</h2>
-                                <p className="mt-1 truncate text-[13px] text-zinc-400">{label.trim() || "New server"}</p>
-                            </header>
-                            <div className="px-5 py-3">
-                                <SumRowFlag k="Region" country={selectedRegionInfo?.country ?? ""} regionName={selectedRegionInfo?.label ?? "—"} />
-                                {restore
-                                    ? <SumRow k="Source" v={selection?.server.name ?? "Choose a backup"} />
-                                    : <SumRow k="Image" v={selectedImageInfo?.label ?? "—"} empty={!selectedImageInfo} />}
-                                <SumRow k="Plan" v={selectedPlan ? planTitle(selectedPlan) : "—"} empty={!selectedPlan} />
-                                {selectedPlan && (
-                                    <>
-                                        <SumRow k="Compute" v={`${selectedPlan.vcpus} vCPU · ${ramGBLabel(selectedPlan.memoryMB)} RAM`} />
-                                        <SumRow k="Disk" v={`${selectedPlan.diskGB} GB · ${regionSupportsEncryption && diskEncryption ? "Encrypted" : "Unencrypted"}`} />
-                                        <SumRow k="Included transfer" v={selectedPlan.transferGB > 0 ? formatTransfer(selectedPlan.transferGB) : "None"} />
-                                    </>
-                                )}
-                                {restore ? <SumRow k="Access" v="From backup" /> : <>
-                                    <SumRow k="SSH keys" v={String(selectedKeyIds.length)} />
-                                    <SumRow k="Cloud-init" v={cloudInit ? "Enabled" : "Off"} />
-                                </>}
-                                <SumRow k="Backups" v={includeBackups ? `+$${selectedPlanPrice!.backupsHourlyUSD!.toFixed(5)}/hr` : "Off"} />
-                            </div>
-                            <div className="px-5 py-5 bg-[#0f1115] border-t border-white/10">
-                                <div aria-live="polite">
-                                    <p className="text-sm text-white/65">Monthly estimate</p>
-                                    <div className="mt-2 mb-2 flex items-baseline gap-3 flex-wrap tabular-nums">
-                                        <span style={SERIF_STYLE} className="text-[30px] leading-none font-bold tracking-tight">
-                                            {selectedPlan ? `$${totalMonthly.toFixed(2)}` : "—"}
-                                        </span>
-                                        {selectedPlan && <span className={`${MONO} text-[13px] text-sky-300`}>${totalHourly.toFixed(5)}/hr</span>}
-                                    </div>
-                                    <p className="text-xs text-white/55 leading-5">
-                                        {HOURS_IN_MONTH} hours at the selected rate. Stopped servers remain billable.
-                                    </p>
-                                </div>
-                                <button type="button" disabled={!formValid || isLoading}
-                                    onClick={() => { setError(null); reviewDialog.current?.showModal(); }}
-                                    className="mt-5 w-full inline-flex items-center justify-center gap-2 rounded-lg h-11 bg-sky-400 hover:bg-sky-300 text-sm font-semibold text-[#06131a] transition-colors disabled:bg-white/[0.07] disabled:cursor-not-allowed disabled:text-white/60">
-                                    Review deployment
-                                    <ArrowRight className="size-4" />
-                                </button>
-                                {pendingStep && <p className="mt-3 text-center text-xs text-white/65">{pendingStep}</p>}
                             </div>
                         </div>
-                        {error && <p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
-                    </aside>
+                        <p className="mt-3 text-xs text-white/65">Use 11–128 characters with at least three of the four character types below.</p>
+                        <div className="mt-2 grid grid-cols-2 sm:grid-cols-3 gap-x-6 w-full">
+                            <ReqCheck ok={passwordChecks.length}>{PASSWORD_MIN_LENGTH}+ characters</ReqCheck>
+                            <ReqCheck ok={passwordChecks.upper}>Uppercase letter</ReqCheck>
+                            <ReqCheck ok={passwordChecks.lower}>Lowercase letter</ReqCheck>
+                            <ReqCheck ok={passwordChecks.number}>Number</ReqCheck>
+                            <ReqCheck ok={passwordChecks.special}>Special character</ReqCheck>
+                            <ReqCheck ok={passwordChecks.noRepeats}>No 4+ repeats</ReqCheck>
+                            <ReqCheck ok={rootPass.length > 0 && rootPass === rootPassConfirm}>
+                                Passwords match
+                            </ReqCheck>
+                        </div>
+
+                        </>}
+                        {/* Disk encryption */}
+                        <div className="mt-6 w-full">
+                            <ToggleRow
+                                checked={regionSupportsEncryption ? diskEncryption : false}
+                                disabled={!regionSupportsEncryption}
+                                onChange={setDiskEncryption}
+                                title="Disk encryption"
+                                subtitle={
+                                    regionSupportsEncryption
+                                        ? "Encrypt local disks at rest."
+                                        : "Unavailable in this region."
+                                }
+                            />
+                        </div>
+                    </Section>
+
+                    {/* 06 Add-ons */}
+                    <Section
+                        title="Add-ons"
+                        desc="Optional extras billed alongside your server."
+                        status={includeBackups ? "done" : "idle"}
+                        statusLabel={includeBackups ? "Backups on" : "Optional"}
+                    >
+                        <div className="w-full">
+                            <ToggleRow
+                                checked={includeBackups}
+                                disabled={!backupAvailable}
+                                onChange={setBackupsEnabled}
+                                title="Backups"
+                                subtitle={
+                                    !selectedPlan
+                                        ? "Select a plan to see backup pricing."
+                                        : !backupAvailable || selectedPlanPrice?.backupsHourlyUSD == null
+                                            ? "Unavailable for this plan and region."
+                                            : `Automatic backups and manual snapshots · $${selectedPlanPrice.backupsMonthlyUSD?.toFixed(2)}/mo ($${selectedPlanPrice.backupsHourlyUSD.toFixed(5)}/hr).`
+                                }
+                            />
+                        </div>
+                    </Section>
+                    {!restore && (
+                    <Section title="First boot"
+                        desc="Run cloud-init when the operating system starts for the first time."
+                        status={!cloudInit ? "idle" : cloudInitValid ? "done" : "active"}
+                        statusLabel={!cloudInit ? "Optional" : cloudInitValid ? "Configured" : "Needs review"}>
+                        <ToggleRow title="Cloud-init user data" checked={cloudInit}
+                            disabled={!supportsCloudInit && !cloudInit}
+                            onChange={setCloudInit}
+                            subtitle={supportsCloudInit
+                                ? "Image compatibility is verified before any funds are reserved."
+                                : "Choose another region to use cloud-init."} />
+                        {cloudInit && (
+                            <div className="mt-4">
+                                <div className="mb-2 flex items-center justify-between gap-3 text-[13px]">
+                                    <label htmlFor="vm-user-data" className="font-medium">User data</label>
+                                    <button type="button"
+                                        className="text-xs text-sky-300 hover:underline disabled:text-white/60 disabled:no-underline"
+                                        disabled={!!userData}
+                                        onClick={() => setUserData("#cloud-config\ntimezone: UTC\n")}>
+                                        Insert example
+                                    </button>
+                                </div>
+                                <textarea id="vm-user-data" autoComplete="off" spellCheck={false}
+                                    value={userData} onChange={e => setUserData(e.target.value)}
+                                    placeholder={"#cloud-config\ntimezone: UTC"} rows={7}
+                                    className={`${MONO} block w-full rounded-lg bg-[#0a0a0b] border border-white/15 p-4 text-[13px] leading-relaxed text-white/90 focus:outline-none focus:border-sky-400`} />
+                                <div className="mt-2 flex justify-between items-start gap-3 text-xs leading-5 text-white/60">
+                                    <span>Paste plain text. Keep passwords and private keys out of user data.</span>
+                                    <span className={`${MONO} shrink-0`}>{new TextEncoder().encode(userData).length} bytes</span>
+                                </div>
+                                {!supportsCloudInit && <p role="alert" className="mt-2 text-sm text-amber-300">
+                                    Turn off cloud-init or choose a region that supports it.
+                                </p>}
+                            </div>
+                        )}
+                    </Section>
+                    )}
                 </div>
+
+                <aside className="min-w-0 self-start lg:sticky lg:top-6">
+                    <div className="overflow-hidden rounded-[5px] border border-white/[0.07] bg-[#111216]">
+                        <header className="flex items-start justify-between gap-2 border-b border-white/[0.07] px-5 py-4">
+                            <div className="min-w-0">
+                                <p className={`${MONO} mb-1 text-[10px] uppercase tracking-[0.14em] text-white/50`}>Configuration</p>
+                                <h2 className="text-[15px] font-semibold tracking-[-0.01em]">Your server</h2>
+                            </div>
+                            <span className={`${MONO} inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] ${formValid ? "text-[#4ade80]" : "text-[#29a8ff]"}`}>
+                                <span className="size-1.5 rounded-full bg-current" />
+                                {formValid ? "Ready" : "Pending"}
+                            </span>
+                        </header>
+                        <div className="px-5 py-3">
+                            <SumRow k="Name" v={label.trim() || "—"} empty={!label.trim()} mono />
+                            <SumRowFlag k="Region" country={selectedRegionInfo?.country ?? ""} regionName={selectedRegionInfo?.label ?? "—"} />
+                            {restore
+                                ? <SumRow k="Source" v={selection?.server.name ?? "Choose a backup"} />
+                                : <SumRow k="Image" v={selectedImageInfo?.label ?? "—"} empty={!selectedImageInfo} />}
+                            <SumRow k="Plan" v={selectedPlan ? planTitle(selectedPlan) : "—"} empty={!selectedPlan} />
+                            {selectedPlan && (
+                                <>
+                                    <SumRow k="Compute" v={`${selectedPlan.vcpus} vCPU · ${ramGBLabel(selectedPlan.memoryMB)} RAM`} />
+                                    <SumRow k="Disk" v={`${selectedPlan.diskGB} GB · ${regionSupportsEncryption && diskEncryption ? "Encrypted" : "Unencrypted"}`} />
+                                    <SumRow k="Included transfer" v={selectedPlan.transferGB > 0 ? formatTransfer(selectedPlan.transferGB) : "None"} />
+                                </>
+                            )}
+                            {restore ? <SumRow k="Access" v="From backup" /> : <>
+                                <SumRow k="SSH keys" v={String(selectedKeyIds.length)} />
+                                <SumRow k="Cloud-init" v={cloudInit ? "Enabled" : "Off"} />
+                            </>}
+                            <SumRow k="Backups" v={includeBackups ? `+$${selectedPlanPrice!.backupsHourlyUSD!.toFixed(5)}/hr` : "Off"} />
+                        </div>
+                        <div className="border-t border-white/[0.07] px-5 py-4">
+                            <div aria-live="polite">
+                                <div className={`${MONO} mb-2 flex flex-wrap items-baseline justify-between gap-1 text-[10.5px] text-white/55`}>
+                                    <span className="uppercase tracking-[0.14em]">Estimated</span>
+                                    {selectedPlan && <span className="tabular-nums">
+                                        ${(totalHourly * 24).toFixed(2)} / day · <span>${totalMonthly.toFixed(2)}</span> / mo
+                                    </span>}
+                                </div>
+                                <div className="flex items-baseline gap-1">
+                                    {selectedPlan ? <>
+                                        <span className="text-lg text-white/60">$</span>
+                                        <span style={SERIF_STYLE} className="text-[36px] leading-none font-bold tracking-[-0.03em] tabular-nums">
+                                            {totalHourly.toFixed(5)}
+                                        </span>
+                                        <span className={`${MONO} ml-1 text-xs text-white/55`}>/ hr</span>
+                                    </> : <span className="text-[28px] font-bold leading-none text-white/35">—</span>}
+                                </div>
+                                <p className="mt-3 text-xs leading-5 text-white/55">
+                                    Monthly estimates use {HOURS_IN_MONTH} hours. Stopped servers remain billable.
+                                </p>
+                            </div>
+                            <button type="button" disabled={!formValid || isLoading}
+                                onClick={() => { setError(null); reviewDialog.current?.showModal(); }}
+                                className={`${MONO} mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-[5px] bg-linear-to-br from-[#0095ff] to-[#0066b3] text-[11.5px] font-semibold uppercase tracking-[0.12em] transition-colors hover:brightness-110 disabled:cursor-not-allowed disabled:bg-none disabled:bg-[#1a1d24] disabled:text-white/55`}>
+                                Review deployment
+                                <ArrowRight className="size-3.5" aria-hidden="true" />
+                            </button>
+                            {pendingStep && <p className="mt-3 text-center text-xs text-white/60">{pendingStep}</p>}
+                            <Link href="/dashboard/services/compute/vps"
+                                className={`${MONO} mt-3 block text-center text-[10.5px] uppercase tracking-[0.12em] text-white/50 hover:text-white/80`}>
+                                Cancel
+                            </Link>
+                        </div>
+                    </div>
+                    {error && <p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
+                </aside>
             </div>
             <dialog ref={reviewDialog} aria-labelledby="vm-review-title"
                 onCancel={event => { if (isLoading) event.preventDefault(); }}
@@ -1052,12 +1129,14 @@ export default LinodeCreate;
 type SectionStatus = "done" | "active" | "idle";
 
 function Section({
+    id,
     title,
     desc,
     status,
     statusLabel,
     children,
 }: {
+    id?: string;
     title: string;
     desc: string;
     status: SectionStatus;
@@ -1065,10 +1144,10 @@ function Section({
     children: React.ReactNode;
 }) {
     return (
-        <section className="min-w-0 rounded-xl border border-white/10 bg-[#121316] p-4 sm:p-5">
+        <section id={id} className="min-w-0 scroll-mt-6 mt-8">
             <header className="mb-4 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                 <div>
-                    <h2 className="text-[17px] font-semibold tracking-tight text-zinc-50">{title}</h2>
+                    <h2 style={SERIF_STYLE} className="text-[22px] leading-tight font-semibold tracking-[-0.015em] text-white">{title}</h2>
                     <p className="mt-1 text-[13px] leading-relaxed text-zinc-400">{desc}</p>
                 </div>
                 {statusLabel && (
@@ -1076,7 +1155,9 @@ function Section({
                         title={statusLabel}>{statusLabel}</span>
                 )}
             </header>
-            {children}
+            <div className="border border-white/[0.07] bg-[#111216] p-4 sm:p-5">
+                {children}
+            </div>
         </section>
     );
 }
@@ -1084,7 +1165,7 @@ function Section({
 function FieldLabel({ children, hint }: { children: React.ReactNode; hint?: string }) {
     return (
         <label className="mb-1.5 flex items-center justify-between gap-2">
-            <span className="text-[13px] font-medium text-white/85">{children}</span>
+            <span className={`${MONO} text-[10.5px] font-medium uppercase tracking-[0.14em] text-white/60`}>{children}</span>
             {hint && <span className={`${MONO} text-[10px] text-white/55`}>{hint}</span>}
         </label>
     );
