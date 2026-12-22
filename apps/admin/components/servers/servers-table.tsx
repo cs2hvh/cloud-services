@@ -114,7 +114,10 @@ export function ServersTable({ onChanged }: { onChanged?: () => void }) {
     setBusyId(server.id);
     try {
       const res = await api.post(`/admin/servers/${server.id}/power`, { action });
-      toast.success(`${server.name}: ${action} sent (status ${res.data.status})`);
+      // The shared Axios interceptor resolves errors with data: null.
+      if (!res.data?.ok) return;
+      if (res.data.pending) toast.info(`${server.name} · request submitted. Refresh to verify completion.`);
+      else toast.success(`${server.name} · ${res.data.status}`);
       await load();
       onChanged?.();
     } catch {
@@ -136,8 +139,10 @@ export function ServersTable({ onChanged }: { onChanged?: () => void }) {
     if (!ok) return;
     setBusyId(server.id);
     try {
-      await api.delete(`/admin/servers/${server.id}`);
-      toast.success(`${server.name} deleted`);
+      const res = await api.delete(`/admin/servers/${server.id}`);
+      if (!res.data?.result?.success) return;
+      if (res.data.result.message) toast.info(res.data.result.message);
+      else toast.success(`${server.name} deleted`);
       await load();
       onChanged?.();
     } catch {

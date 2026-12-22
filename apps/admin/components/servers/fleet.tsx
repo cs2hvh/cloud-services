@@ -32,6 +32,8 @@ import { StatCard } from "@admin/components/stat-card";
 import { ChartCard, ChartTooltip } from "@admin/components/chart-card";
 import { SERIES, CHROME, STATUS, axisProps } from "@admin/lib/chart-theme";
 import { ServersTable } from "./servers-table";
+import type { CostReport } from "@admin/lib/compute-costs";
+import { CostPanel } from "./cost-panel";
 import type { FleetOverview } from "./types";
 
 const money = (n: number) =>
@@ -39,6 +41,8 @@ const money = (n: number) =>
 
 export function ServersFleet() {
   const [overview, setOverview] = useState<FleetOverview | null>(null);
+  const [costs, setCosts] = useState<CostReport | null>(null);
+  const [costLoading, setCostLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [reconciling, setReconciling] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -56,12 +60,24 @@ export function ServersFleet() {
     loadOverview();
   }, [loadOverview, reloadKey]);
 
+  useEffect(() => {
+    let active = true;
+    setCostLoading(true);
+    setCosts(null);
+    api.get<{summary: CostReport}>("/admin/linode/costs")
+      .then(res => { if (active) setCosts(res.data?.summary ?? null); })
+      .catch(() => { if (active) setCosts(null); })
+      .finally(() => { if (active) setCostLoading(false); });
+    return () => { active = false; };
+  }, [reloadKey]);
+
   const refreshAll = () => setReloadKey((k) => k + 1);
 
   const syncCatalog = async () => {
     setSyncing(true);
     try {
-      await api.post("/admin/linode/sync");
+      const res = await api.post("/admin/linode/sync");
+      if (!res.data) return;
       toast.success("Linode catalog synced");
       refreshAll();
     } catch {
@@ -75,6 +91,7 @@ export function ServersFleet() {
     setReconciling(true);
     try {
       const res = await api.post("/admin/linode/reconcile");
+      if (!res.data) return;
       const report = res.data?.report ?? res.data ?? {};
       toast.success(
         `Reconcile finished${
@@ -146,20 +163,14 @@ export function ServersFleet() {
           hint="sum of monthly rates, billable servers"
         />
         <StatCard
-          label="Linode margin"
-          value={
-            overview?.margin.marginPct != null
-              ? `${overview.margin.marginPct}%`
-              : "—"
-          }
+          label="Linode margin (est.)"
+          value={costs?.estimated_margin_pct != null ? `${costs.estimated_margin_pct.toFixed(1)}%` : "—"}
           icon={TrendingUp}
-          hint={
-            overview?.margin.listHourly
-              ? `${money(overview.margin.customerHourly)}/h billed vs ${money(overview.margin.listHourly)}/h list`
-              : "no priced Linode servers"
-          }
+          hint={costs ? `${costs.matched} of ${costs.inventory} matched` : costLoading ? "Checking" : "Unavailable"}
         />
       </div>
+
+      <CostPanel costs={costs} loading={costLoading} retry={refreshAll} />
 
       {/* Charts row */}
       <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-3">

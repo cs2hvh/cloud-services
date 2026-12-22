@@ -54,20 +54,15 @@ export async function destroyServer(serverId: number): Promise<DestroyServerResu
     // Linode teardown: delete the instance (404-tolerant — already gone is
     // success). Billing close + row cleanup below are provider-agnostic.
     const linodeId = server.linode_id as number | null;
-    if (linodeId) {
-      try {
-        const { deleteLinodeInstance } = await import(
-          "@/lib/services/compute/providers/linode/lifecycle"
-        );
-        await deleteLinodeInstance(linodeId);
-      } catch (e) {
-        console.error(
-          "[destroyServer] Linode cleanup failed:",
-          e instanceof Error ? e.message : e
-        );
-        // Continue with billing close + DB cleanup even if Linode failed —
-        // the reconcile job reports any instance left behind.
-      }
+    if (!linodeId) return { success: false, message: "Missing provider reference. Reconcile this VM first." };
+    try {
+      const { deleteLinodeInstance } = await import(
+        "@/lib/services/compute/providers/linode/lifecycle"
+      );
+      await deleteLinodeInstance(linodeId);
+    } catch {
+      console.error("[destroyServer] VM deletion unconfirmed", serverId);
+      return { success: false, message: "Unable to confirm deletion. Inventory and billing were retained." };
     }
   }
 
