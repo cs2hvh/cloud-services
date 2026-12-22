@@ -119,7 +119,7 @@ export function VpsInterfaces({ server }: { server: ServerData }) {
   return (
     <>
     <VpsNetworkManager server={server} />
-    <section className="rounded-lg border border-white/10 bg-[#111216]">
+    <section className="vm-panel">
       <button type="button" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(v => !v)}
         className={`${control} flex w-full items-center gap-3 p-4 text-left`}>
         <Network className="size-4" />

@@ -1,5 +1,7 @@
 'use client';
 
+import { SectionHead } from './vm-section-heading';
+
 // Settings, lifecycle actions and confirmed deletion for the selected server.
 
 import {
@@ -33,51 +35,6 @@ interface VpsSettingsTabProps {
   onDestroy: () => void;
 }
 
-function SectionHead({
-  num,
-  title,
-  description,
-  danger,
-  action,
-}: {
-  num: string;
-  title: string;
-  description?: string;
-  danger?: boolean;
-  action?: { label: string; icon?: React.ReactNode; onClick?: () => void };
-}) {
-  return (
-    <div className="flex items-start justify-between gap-4 mb-4">
-      <div className="flex items-start gap-3.5 min-w-0">
-        <span
-          className={`${MONO} pt-0.5 text-[11px] font-semibold tracking-[0.06em] min-w-[24px]`}
-          style={{ color: danger ? 'rgba(248,113,113,0.55)' : 'rgba(255,255,255,0.35)' }}
-        >
-          {num}
-        </span>
-        <div className="min-w-0">
-          <h3
-            className="text-[15px] font-semibold tracking-[-0.015em] mb-0.5"
-            style={{ color: danger ? '#fca5a5' : '#ffffff' }}
-          >
-            {title}
-          </h3>
-          {description && <p className="text-[12px] text-white/50">{description}</p>}
-        </div>
-      </div>
-      {action && (
-        <button
-          type="button"
-          onClick={action.onClick}
-          className={`${MONO} inline-flex items-center gap-1.5 h-7 px-2.5 text-[10px] uppercase tracking-[0.12em] text-white/55 hover:text-white border border-white/[0.08] hover:border-white/[0.14] bg-transparent hover:bg-white/[0.03] rounded-[4px] transition-colors shrink-0`}
-        >
-          {action.icon}
-          {action.label}
-        </button>
-      )}
-    </div>
-  );
-}
 
 export function VpsSettingsTab({
   server,
@@ -103,12 +60,12 @@ export function VpsSettingsTab({
       {/* ── 01 · Server details ──────────────────────────── */}
       <section>
         <SectionHead
-          num="01"
+
           title="Server details"
           description="Identity and provisioning metadata."
         />
 
-        <div className="border border-white/[0.06] bg-[#111216] rounded-[6px] overflow-hidden">
+        <div className="vm-panel overflow-hidden">
           {[
             { label: 'Server ID', value: String(server.id), mono: true },
             { label: 'VMID', value: server.vmid !== null && server.vmid !== undefined ? String(server.vmid) : '—', mono: true },
@@ -122,12 +79,12 @@ export function VpsSettingsTab({
           ].map((row) => (
             <div
               key={row.label}
-              className="grid grid-cols-[140px_1fr] gap-3 items-center px-5 py-2.5 border-b border-white/[0.04] last:border-b-0 hover:bg-white/[0.02] transition-colors"
+              className="grid grid-cols-[minmax(88px,26%)_minmax(0,1fr)] gap-3 items-center px-5 py-2.5 border-b border-white/[0.04] last:border-b-0 hover:bg-white/[0.02] transition-colors"
             >
-              <span className={`${MONO} text-[10px] uppercase tracking-[0.08em] font-semibold text-white/40`}>
+              <span className={`${MONO} text-[10px] uppercase tracking-[0.08em] font-semibold text-white/55`}>
                 {row.label}
               </span>
-              <span className={`text-[12.5px] text-white/85 truncate ${row.mono ? MONO : ''}`}>
+              <span className={`text-[13px] text-white/85 break-all ${row.mono ? MONO : ''}`}>
                 {row.value}
               </span>
             </div>
@@ -138,12 +95,12 @@ export function VpsSettingsTab({
       {/* ── 02 · Hostname ────────────────────────────────── */}
       <section>
         <SectionHead
-          num="02"
+
           title="Server name"
           description="Rename the server in the dashboard. The guest operating system hostname stays the same."
         />
 
-        <div className="border border-white/[0.06] bg-[#111216] rounded-[6px] px-5 py-4">
+        <div className="vm-panel px-5 py-4">
           {showRenameInput ? (
             <div className="space-y-3">
               <div>
@@ -157,7 +114,7 @@ export function VpsSettingsTab({
                   placeholder="e.g. prod-web-01"
                   className={inputCls}
                 />
-                <p className={`${MONO} mt-1.5 text-[10px] text-white/30`}>
+                <p className={`${MONO} mt-1.5 text-[10px] text-white/55`}>
                   Alphanumeric and hyphens · 1–63 characters
                 </p>
               </div>
@@ -187,7 +144,7 @@ export function VpsSettingsTab({
             <div className="flex items-center justify-between gap-4">
               <div className="min-w-0">
                 <p className={`${MONO} text-[14px] text-white truncate`}>{server.name}</p>
-                <p className={`${MONO} mt-1 text-[10px] text-white/30`}>
+                <p className={`${MONO} mt-1 text-[10px] text-white/55`}>
                   Alphanumeric and hyphens · 1–63 characters
                 </p>
               </div>
@@ -209,9 +166,9 @@ export function VpsSettingsTab({
       {/* ── 03 · Resize ──────────────────────────────────── */}
       <section>
         <SectionHead
-          num="03"
+
           title="Resize"
-          description="Move to a larger or different plan. Reboots the server; storage can only grow."
+          description="Changing plans restarts the server. Storage can only grow."
         />
         <VpsResizeSection server={server} onRefresh={onRefresh} />
       </section>
@@ -219,7 +176,7 @@ export function VpsSettingsTab({
       {/* ── 04 · Access password ─────────────────────────── */}
       <section>
         <SectionHead
-          num="04"
+
           title="Access password"
           description="Reset the SSH/RDP login password. A new password is generated and emailed to you — it's never shown here."
         />
@@ -230,9 +187,9 @@ export function VpsSettingsTab({
       {server.provider === 'linode' && (
         <section>
           <SectionHead
-            num="05"
+
             title="Rebuild"
-            description="Redeploy a fresh operating system onto this server. Erases all data; keeps the IP."
+            description="Reinstall the operating system and keep the IP address. This erases all data."
           />
           <LinodeRebuildSection server={server} onRefresh={onRefresh} />
         </section>
@@ -243,7 +200,7 @@ export function VpsSettingsTab({
       {/* ── Danger zone ──────────────────────────────────── */}
       <section>
         <SectionHead
-          num={server.provider === 'linode' ? '06' : '05'}
+
           title="Danger zone"
           description="Destructive actions cannot be undone."
           danger

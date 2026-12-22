@@ -14,7 +14,7 @@ const actions = [
 ] as const;
 const input = 'mt-2 block w-full rounded-lg border border-white/15 bg-[#0e0f11] px-3 py-2.5 text-sm text-white focus-visible:outline-sky-400';
 const secondary = 'inline-flex items-center justify-center gap-2 rounded-lg border border-white/15 px-3 py-2 text-[13px] hover:bg-white/5 disabled:opacity-50';
-const primary = 'inline-flex items-center justify-center gap-2 rounded-lg bg-sky-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-sky-300 disabled:opacity-40';
+const primary = 'vm-command vm-command-primary';
 const money = (amount: number) => `$${Number(amount).toFixed(5)}/hr`;
 const active = (item: MobilityStatus) => ['submitting', 'observing', 'review'].includes(item.state);
 const actionName = (id: Action) => actions.find(a => a.id === id)?.label;
@@ -123,7 +123,7 @@ function Panel({ server, onRefresh }: Props) {
   };
 
   return (
-    <section className="rounded-xl border border-white/10 bg-[#111214] p-5 space-y-4">
+    <section className="vm-panel p-4 sm:p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-base font-semibold">Clone, migrate and upgrade</h3>

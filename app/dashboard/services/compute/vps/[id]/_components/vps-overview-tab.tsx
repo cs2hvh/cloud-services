@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowUpRight, Box, CalendarClock, Copy, DatabaseBackup, HardDrive, LockKeyhole, Settings2, Terminal } from 'lucide-react';
+import { ArrowUpRight, Copy } from 'lucide-react';
 import Link from 'next/link';
 import { HOURS_IN_MONTH } from '@/lib/pricing/hours';
 import { type ServerActions, type ServerData } from './types';
@@ -19,16 +19,16 @@ interface VpsOverviewTabProps extends ServerActions {
   onTab?: (tab: string) => void;
 }
 
-const panel = 'rounded-xl border border-white/10 bg-[#101216] p-5 sm:p-6 min-w-0';
-const title = 'inline-flex items-center gap-2.5 text-base font-semibold tracking-tight text-zinc-100';
-const action = 'flex items-center gap-1.5 text-sm text-sky-300 hover:text-sky-200 transition-colors';
-const muted = 'text-sm leading-5 text-zinc-400';
+const panel = 'vm-panel p-4 sm:p-5';
+const title = 'vm-section-title';
+const action = 'inline-flex items-center gap-1 text-[13px] font-medium text-[#58b8ff] hover:text-sky-200';
+const muted = 'text-[13px] leading-5 text-zinc-400';
 
 function Row({ label, value, copy }: { label: string; value: string; copy?: () => void }) {
-  return <div className="flex items-start justify-between gap-3 py-3 text-sm">
-    <dt className="text-zinc-400">{label}</dt>
-    <dd className="flex items-center gap-2 text-right text-zinc-100 font-medium min-w-0">
-      <span className="break-all">{value}</span>
+  return <div className="flex flex-wrap items-baseline justify-between gap-2 py-3 text-[13px]">
+    <dt className="vm-caption">{label}</dt>
+    <dd className="flex items-center gap-2 text-right text-zinc-100 font-medium min-w-0 max-w-full">
+      <span className="break-words">{value}</span>
       {copy && <button type="button" onClick={copy} aria-label={`Copy ${label}`} className="text-zinc-400 hover:text-sky-300"><Copy size={14}/></button>}
     </dd>
   </div>;
@@ -44,11 +44,11 @@ export function VpsOverviewTab({
   const address = linode?.ipv6?.split('/')[0];
 
   return (
-    <div className="grid gap-4 @min-[880px]:grid-cols-[minmax(0,1.65fr)_minmax(320px,1fr)]">
-      <div className="space-y-4 min-w-0">
+    <div className="grid gap-5 @[850px]:grid-cols-[minmax(0,1fr)_328px] @[1280px]:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="min-w-0 space-y-5">
         <section className={panel}>
-          <div className="flex items-center justify-between gap-3">
-            <h2 className={title}><Terminal size={18} className="text-sky-300"/>Connect</h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className={title}>Connect</h2>
             {onTab && <button className={action} onClick={() => onTab('networking')}>Network details <ArrowUpRight size={15}/></button>}
           </div>
           <p className={muted + ' mt-2'}>
@@ -71,11 +71,11 @@ export function VpsOverviewTab({
 
         <section className={panel}>
           <div className="flex items-center justify-between">
-            <h2 className={title}><Box size={18} className="text-sky-300"/>Configuration</h2>
+            <h2 className={title}>Configuration</h2>
             {onResize && !isProvisioning && !isFailed &&
-              <button type="button" className={action} onClick={onResize}><Settings2 size={15}/>Resize</button>}
+              <button type="button" className={action} onClick={onResize}>Resize</button>}
           </div>
-          <dl className="mt-3 grid @min-[620px]:grid-cols-2 gap-x-7">
+          <dl className="mt-3 grid gap-x-7 divide-y divide-white/[.06] @[1160px]:grid-cols-2 @[1160px]:divide-y-0">
             <Row label="Compute" value={`${server.cpu_cores} vCPU`}/>
             <Row label="Memory" value={`${memGB} GB`}/>
             <Row label="Local disk" value={`${server.disk_gb} GB`}/>
@@ -93,11 +93,11 @@ export function VpsOverviewTab({
           )}
         </section>
       </div>
-      <div className="space-y-4 min-w-0">
+      <div className="min-w-0 space-y-5">
         <section className={panel}>
-          <h2 className={title}><CalendarClock size={18} className="text-sky-300"/>Estimated cost</h2>
+          <h2 className={title}>Estimated cost</h2>
           {priced ? <>
-            <div className="mt-4 text-3xl font-semibold tracking-tight tabular-nums">
+            <div className="mt-4 text-[34px] font-semibold tracking-tight tabular-nums">
               ${Number(monthlyCost).toFixed(2)} <span className="text-sm tracking-normal text-zinc-400 font-normal">/ month</span>
             </div>
             <p className={muted + ' mt-1'}>Based on {HOURS_IN_MONTH} hours at this rate.</p>
@@ -112,14 +112,14 @@ export function VpsOverviewTab({
         </section>
 
         {server.provider === 'linode' && <section className={panel}>
-          <h2 className={title}><LockKeyhole size={18} className="text-sky-300"/>Protection</h2>
-          <button type="button" onClick={() => onTab?.('backups')} className="mt-3 py-3 flex items-center gap-2 w-full text-sm text-left hover:text-sky-300">
-            <DatabaseBackup size={16} className="text-zinc-400"/>Backups
+          <h2 className={title}>Protection</h2>
+          <button type="button" onClick={() => onTab?.('backups')} className="mt-3 border-t border-white/[.06] py-3 flex items-center gap-2 w-full text-sm text-left hover:text-sky-300">
+            Backups
             <span className="ml-auto text-zinc-300">{linode?.backups_enabled == null ? 'Check status' : linode.backups_enabled ? 'Enabled' : 'Off'}</span>
             <ArrowUpRight size={15}/>
           </button>
           <button type="button" onClick={() => onTab?.('storage')} className="pt-3 border-t border-white/10 flex items-center gap-2 w-full text-sm text-left hover:text-sky-300">
-            <HardDrive size={16} className="text-zinc-400"/>Disk encryption
+            Disk encryption
             <span className="ml-auto text-zinc-300">{linode?.disk_encryption == null ? 'Check disks' : linode.disk_encryption ? 'Enabled' : 'Off'}</span>
             <ArrowUpRight size={15}/>
           </button>

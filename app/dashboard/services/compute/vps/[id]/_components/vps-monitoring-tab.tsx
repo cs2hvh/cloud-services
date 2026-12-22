@@ -94,7 +94,7 @@ function downloadSamples(serverId: number, month: string, samples: MonthlySample
 function ExportButton({ download }: { download: () => void }) {
   return (
     <button type="button" onClick={download}
-      className="inline-flex items-center gap-2 rounded-md border border-white/10 px-3 py-2 text-xs text-white/75 hover:bg-white/5">
+      className="vm-command">
       <Download className="size-3.5" />Download CSV
     </button>
   );
@@ -129,10 +129,10 @@ function MetricChart({ metric, samples, gap }: { metric: Metric; samples: Monthl
     return `${start ? 'M' : 'L'}${x.toFixed(2)} ${y.toFixed(2)}${start ? 'h0' : ''}`;
   }).join('');
   return (
-    <div className="min-w-0 rounded-lg border border-white/[0.08] bg-[#111216] p-4">
+    <div className="min-w-0 vm-panel p-4">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <span className="font-semibold text-white/75">{metric.label}</span>
-        <span className="tabular-nums text-white/50">Peak {label(peak)}</span>
+        <span className="tabular-nums text-white/60">Peak {label(peak)}</span>
       </div>
       <p className="mt-2 text-lg font-semibold tabular-nums text-white">
         <span className="mr-2 text-xs font-normal text-white/60">Sample mean</span>{label(sum / samples.length)}
@@ -175,7 +175,7 @@ function MonthlyView({ id, month }: { id: number; month: string }) {
   if (error || !report?.samples.length) {
     const pending = !error && !report;
     return (
-      <div className="rounded-lg border border-white/[0.08] bg-[#111216] p-10 text-center text-sm text-white/65">
+      <div className="vm-panel p-10 text-center text-sm text-white/65">
         {pending && <Loader2 className="mx-auto mb-3 size-5 animate-spin" />}
         <p role="status">{error || (pending ? 'Loading monthly metrics…' : 'No complete samples were recorded for this period.')}</p>
         {report && <p className="mt-2 text-xs">{utc(report.start)} to {utc(report.end_exclusive)} (exclusive)</p>}
@@ -191,7 +191,7 @@ function MonthlyView({ id, month }: { id: number; month: string }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
-          <h3 className="text-sm font-semibold text-white">Historical metrics · {samples.length.toLocaleString('en-US')} {samples.length === 1 ? 'sample' : 'samples'}</h3>
+          <h3 className="vm-section-title">Historical metrics · {samples.length.toLocaleString('en-US')} {samples.length === 1 ? 'sample' : 'samples'}</h3>
           <p className="text-xs text-white/55">Window from {utc(report.start)} to {utc(report.end_exclusive)} (exclusive)</p>
         </div>
         <ExportButton download={() => downloadSamples(id, month, samples)} />
@@ -251,18 +251,18 @@ function CurrentMetrics({
 }: VpsMonitoringTabProps) {
   if (!isRunning) {
     return (
-      <div className="border border-white/[0.06] bg-[#111216] p-16 text-center">
+      <div className="vm-panel px-5 py-12 text-center">
         <BarChart3 className="mx-auto h-10 w-10 text-white/15 mb-4" />
-        <p className="text-white/40 text-sm">Start the server to view metrics</p>
+        <p className="text-white/55 text-sm">Start the server to view metrics</p>
       </div>
     );
   }
 
   if (loading && !met && !error) {
     return (
-      <div className="border border-white/[0.06] bg-[#111216] p-16 text-center">
+      <div className="vm-panel px-5 py-12 text-center">
         <Loader2 className="mx-auto h-8 w-8 text-white/20 animate-spin mb-4" />
-        <p className="text-white/30 text-sm">Loading metrics…</p>
+        <p className="text-white/55 text-sm">Loading metrics…</p>
       </div>
     );
   }
@@ -273,13 +273,13 @@ function CurrentMetrics({
   // returns zero-filled metrics when the provider has no samples yet.
   if (error || !met || (isLinode && (!latest || met.status !== 'running'))) {
     return (
-      <div className="border border-white/[0.06] bg-[#111216] p-16 text-center">
+      <div className="vm-panel px-5 py-12 text-center">
         <AlertTriangle className="mx-auto h-10 w-10 text-amber-400/50 mb-4" />
         <p role="status" className="text-white/60 text-sm mb-3">{error || (met?.sample_status === 'waiting'
           ? 'Waiting for the first five-minute sample. This view refreshes automatically.'
           : 'Metrics are temporarily unavailable.')}</p>
         {isLinode && (
-          <p className="text-white/40 text-xs mb-3">Memory usage and uptime are not reported for this server type.</p>
+          <p className="text-white/55 text-xs mb-3">Memory usage and uptime are not reported for this server type.</p>
         )}
         <button type="button" onClick={onRefetch} className="text-xs text-[#0095FF] hover:text-[#33adff] transition-colors">Retry</button>
       </div>
@@ -312,10 +312,10 @@ function CurrentMetrics({
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[11px] text-white/50 font-medium uppercase tracking-wider">
+        <span className="text-[11px] text-white/60 font-medium uppercase tracking-wider">
           {lastSample ? `Last history sample · ${lastSample}` : 'Server metrics'}
         </span>
-        <button type="button" onClick={onRefetch} className="text-[11px] text-white/50 hover:text-white/80 transition-colors flex items-center gap-1.5">
+        <button type="button" onClick={onRefetch} className="text-[11px] text-white/60 hover:text-white/80 transition-colors flex items-center gap-1.5">
           <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
           Refresh
         </button>
@@ -328,7 +328,7 @@ function CurrentMetrics({
           const circ = 2 * Math.PI * r;
           const offset = circ - (Math.min(g.value, 100) / 100) * circ;
           return (
-            <div key={g.label} className="border border-white/[0.06] bg-[#111216] p-6 flex items-center gap-6">
+            <div key={g.label} className="vm-panel p-4 sm:p-5 flex flex-wrap items-center gap-4">
               <div className="relative flex-shrink-0">
                 <svg width="128" height="128" viewBox="0 0 128 128">
                   <circle cx="64" cy="64" r={r} fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth="8" />
@@ -345,7 +345,7 @@ function CurrentMetrics({
                     {g.unavailable ? '—' : g.value.toFixed(1)}
                   </span>
                   {!g.unavailable && (
-                    <span className="text-[10px] text-white/30 font-semibold uppercase">{g.unit}</span>
+                    <span className="text-[10px] text-white/55 font-semibold uppercase">{g.unit}</span>
                   )}
                 </div>
               </div>
@@ -353,16 +353,16 @@ function CurrentMetrics({
                 <p className="text-sm font-semibold text-white mb-1">{g.label} Usage</p>
                 {g.label === 'Memory' && (
                   g.unavailable ? (
-                    <p className="text-xs text-white/30">
+                    <p className="text-xs text-white/55">
                       Not reported for this server type — check inside the server with{' '}
-                      <span className="font-mono text-white/40">free -h</span>
+                      <span className="font-mono text-white/55">free -h</span>
                     </p>
                   ) : (
-                    <p className="text-xs text-white/30">{formatBytes(met.mem_used)} / {formatBytes(met.mem_total)}</p>
+                    <p className="text-xs text-white/55">{formatBytes(met.mem_used)} / {formatBytes(met.mem_total)}</p>
                   )
                 )}
                 {g.label === 'CPU' && (
-                  <p className="text-xs text-white/30">{server.cpu_cores} vCPU cores</p>
+                  <p className="text-xs text-white/55">{server.cpu_cores} vCPU cores</p>
                 )}
               </div>
             </div>
@@ -375,10 +375,10 @@ function CurrentMetrics({
         {ioCards.map((c) => {
           const Icon = c.icon;
           return (
-            <div key={c.key} className={`border border-white/[0.06] bg-[#111216] p-4 ${isLinode ? 'last:col-span-2 md:last:col-span-1' : ''}`}>
+            <div key={c.key} className={`vm-panel p-4 ${isLinode ? 'last:col-span-2 md:last:col-span-1' : ''}`}>
               <div className="flex items-center gap-2 mb-2">
                 <Icon className="h-3.5 w-3.5" color={c.color} />
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-white/30">{c.label}{totals && ' total'}</p>
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-white/55">{c.label}{totals && ' total'}</p>
               </div>
               <p className="text-lg font-bold text-white tabular-nums">
                 {totals ? byteMetric(io[c.key], false) : c.format(io[c.key])}
@@ -389,14 +389,14 @@ function CurrentMetrics({
       </div>
 
       {hist.length <= 1 && (
-        <div className="border border-white/[0.06] bg-[#111216] p-6 text-center">
-          <p className="text-white/40 text-sm">Charts require at least two usage samples.</p>
+        <div className="vm-panel p-6 text-center">
+          <p className="text-white/55 text-sm">Charts require at least two usage samples.</p>
         </div>
       )}
       {hist.length > 1 && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-white/50">Usage history · {hist.length} samples</p>
+            <p className="vm-section-title">Usage history · {hist.length} samples</p>
             {sampleTime(hist[0].time) && lastSample && (
               <p className="text-xs tabular-nums text-white/55">{utc(hist[0].time)} to {utc(hist[hist.length - 1].time)}</p>
             )}
@@ -428,9 +428,9 @@ function CurrentMetrics({
                 return (separated ? 'M' : 'L') + x + ',' + y + (separated ? 'h0' : '');
               }).join(' ');
               return (
-                <div key={chart.key} className="border border-white/[0.06] bg-[#111216] p-4">
+                <div key={chart.key} className="vm-panel p-4">
                   <div className="flex items-center justify-between mb-3">
-                    <p className="text-[10px] font-semibold uppercase tracking-wider text-white/30">{chart.label}</p>
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-white/55">{chart.label}</p>
                     <p className="text-xs font-bold text-white tabular-nums">
                       {'format' in chart ? chart.format(lastValue) : `${lastValue.toFixed(1)}%`}
                     </p>
@@ -446,8 +446,8 @@ function CurrentMetrics({
       )}
 
       {/* System Info */}
-      <div className="border border-white/[0.06] bg-[#111216] p-5">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-white/30 mb-3">System Status</p>
+      <div className="vm-panel p-5">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-white/55 mb-3">System Status</p>
         <div className="grid grid-cols-2 gap-4">
           <div>
             <p className="text-[10px] text-white/25 uppercase tracking-wider mb-1">Status</p>
@@ -459,7 +459,7 @@ function CurrentMetrics({
               {/* Linode does not expose uptime — a hard "0h 0m" on a server
                   that has been up for days is worse than saying nothing. */}
               {isLinode || !Number.isFinite(met.uptime) || met.uptime <= 0 ? (
-                <span className="text-white/40">Not reported</span>
+                <span className="text-white/55">Not reported</span>
               ) : met.uptime < 60 ? (
                 'Less than a minute'
               ) : (

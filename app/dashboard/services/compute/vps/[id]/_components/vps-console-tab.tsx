@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import dynamic from 'next/dynamic';
-import { AlertCircle, LifeBuoy, Loader2, Monitor, RefreshCw, Terminal } from 'lucide-react';
+import { AlertCircle, Loader2, Monitor, RefreshCw, Terminal } from 'lucide-react';
 import type { ServerData } from './types';
 
 // Load browser-only viewer code only when a session is available.
@@ -24,10 +24,10 @@ interface VpsConsoleTabProps {
   onLaunchConsole: () => void;
 }
 
-const panel = 'min-w-0 rounded-xl border border-white/10 bg-[#101216] p-5 sm:p-6';
-const title = 'flex items-center gap-2.5 text-base font-semibold tracking-tight text-zinc-100';
+const panel = 'vm-panel p-4 sm:p-5';
+const title = 'vm-section-title flex items-center gap-2';
 const muted = 'text-sm leading-relaxed text-zinc-400';
-const primary = 'inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-sky-400 px-4 py-2 text-sm font-semibold text-slate-950 transition-colors hover:bg-sky-300 sm:w-auto';
+const primary = 'vm-command vm-command-primary w-full sm:w-auto';
 
 type Disconnect = 'expired' | 'closed' | 'interrupted';
 function sessionEnded(clean: boolean, reason?: string | null): Disconnect {
@@ -38,7 +38,7 @@ function sessionEnded(clean: boolean, reason?: string | null): Disconnect {
 function SessionHelp({ serial }: { serial: boolean }) {
   return (
     <aside className={panel}>
-      <h3 className={title}><LifeBuoy className="shrink-0 text-sky-300" size={18} />Connection help</h3>
+      <h3 className={title}>Connection help</h3>
       <ul className={`${muted} mt-3 list-disc space-y-2 pl-4 marker:text-zinc-600`}>
         <li>If the session expires, request a new one. You may need to sign in again.</li>
         <li>If the console stays blank, check that the server has finished starting. Try SSH or Remote Desktop if configured.</li>
@@ -77,7 +77,7 @@ function Session({ server, serial, url, password, launch }: {
   return (
     <section className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className={title}><Terminal size={18} className="text-sky-300" />{serial ? 'Serial console' : 'Display console'}</h2>
+        <h2 className={title}>{serial ? 'Serial console' : 'Display console'}</h2>
         <button type="button" onClick={launch} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/15 px-3 text-sm text-zinc-200 hover:bg-white/5">
           <RefreshCw size={14} />New session
         </button>
@@ -106,7 +106,7 @@ export function VpsConsoleTab(props: VpsConsoleTabProps) {
   if (!isRunning) {
     return (
       <section className={panel}>
-        <h2 className={title}><Monitor size={18} className="text-zinc-400" />Console unavailable</h2>
+        <h2 className={title}>Console unavailable</h2>
         <p className={`${muted} mt-2`}>{server.status === 'stopped'
           ? 'Start the server before opening a console session.'
           : 'The server must be running before a console session can be requested.'}</p>
@@ -139,7 +139,7 @@ export function VpsConsoleTab(props: VpsConsoleTabProps) {
       <div className="grid min-w-0 gap-4 @min-[840px]:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
         {consoleState === 'idle' ? (
           <section className={`${panel} flex flex-col items-start gap-4`}>
-            <h2 className={title}><Icon size={18} className="shrink-0 text-sky-300" />Browser console</h2>
+            <h2 className={title}>Browser console</h2>
             <div className="max-w-prose space-y-2">
               <p className="break-all text-xl font-semibold tracking-tight text-zinc-100">{server.name}</p>
               <p className={muted}>{serial

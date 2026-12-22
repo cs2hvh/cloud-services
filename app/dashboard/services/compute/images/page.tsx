@@ -1,5 +1,7 @@
 'use client';
 
+import '../vps/vm-controls.css';
+
 // Custom OS images — list, import (by URL), and delete. Editorial dark canvas
 // matching the VPS list/detail design language. Images appear in the VPS deploy
 // OS picker automatically and build lazily per-host on first use.
@@ -45,6 +47,7 @@ const STATUS_META: Record<string, { color: string; label: string; pulse?: boolea
 
 export default function CustomImagesPage() {
   const confirm = useConfirm();
+  const [failed, setFailed] = useState(false);
   const [images, setImages] = useState<CustomImage[]>([]);
   const [loading, setLoading] = useState(true);
   const [showImport, setShowImport] = useState(false);
@@ -56,8 +59,9 @@ export default function CustomImagesPage() {
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.ok) throw new Error(json.error || 'Failed');
       setImages(json.images ?? []);
+      setFailed(false);
     } catch {
-      toast.error('Unable to load your images. Please refresh.');
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -92,17 +96,8 @@ export default function CustomImagesPage() {
   };
 
   return (
-    <div className="relative min-h-full bg-[#08090b] text-white">
-      <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
-        <div className="absolute -top-[300px] -right-[200px] h-[800px] w-[800px] blur-[60px]"
-          style={{ background: 'radial-gradient(circle, rgba(0,149,255,0.07), transparent 60%)' }} />
-        <div className="absolute inset-0" style={{
-          backgroundImage: 'radial-gradient(circle at 1px 1px, rgba(255,255,255,0.018) 1px, transparent 0)',
-          backgroundSize: '28px 28px',
-        }} />
-      </div>
-
-      <div className="relative z-10 px-6 py-7 sm:px-10 sm:py-9">
+    <div className="vm-workspace vm-page">
+      <div className="@container min-w-0">
         {/* Back */}
         <Link href="/dashboard/services/compute/vps"
           className={`${MONO} inline-flex items-center gap-1.5 text-[10.5px] uppercase tracking-[0.14em] text-white/40 hover:text-white/75 transition-colors mb-5`}>
@@ -110,15 +105,14 @@ export default function CustomImagesPage() {
         </Link>
 
         {/* Hero */}
-        <header className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between mb-9">
+        <header className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between mb-7">
           <div className="max-w-3xl">
-            <h1 className="text-[34px] sm:text-[42px] leading-[1.05] tracking-[-0.025em] text-white font-semibold">
-              Your{' '}
-              <span style={SERIF_STYLE} className="text-white/55 font-normal">images</span>.
+            <h1 className="text-[30px] sm:text-[36px] leading-[1.05] tracking-[-0.025em] text-white font-semibold">
+              Custom{' '}
+              <span style={SERIF_STYLE} className="text-[#0095ff] font-normal">images</span>
             </h1>
-            <p className={`${MONO} mt-3 max-w-xl text-[11.5px] text-white/45 leading-relaxed`}>
-              Bring your own OS image by URL. Images appear in the deploy picker and
-              are prepared on first use in each region. Stored images bill at $0.05/GB‑mo.
+            <p className="mt-2 text-[13px] text-zinc-400">
+              Import an OS image by URL for compatible servers. Stored images bill at $0.05/GB‑mo.
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -134,9 +128,12 @@ export default function CustomImagesPage() {
           </div>
         </header>
 
+        {failed && <p role="alert" className="mb-4 border border-amber-400/25 bg-amber-400/5 p-4 text-sm text-amber-200">
+          Couldn’t refresh the image library. {images.length > 0 ? "Showing the last available data." : "Try refreshing again."}
+        </p>}
         {/* Stats */}
         {images.length > 0 && (
-          <section className="mb-7 grid grid-cols-2 lg:grid-cols-3 gap-3">
+          <section className="vm-metrics vm-image-stats mb-7">
             <StatTile label="Images" value={String(images.length)} hint={`${available} ready`} />
             <StatTile label="Storage" value={totalGb.toFixed(totalGb % 1 === 0 ? 0 : 1)} suffix="GB" hint="Across all images" tone="blue" />
             <StatTile label="Est. monthly" value={`$${monthly}`} hint="$0.05/GB · stored images" tone="green" />
@@ -148,15 +145,15 @@ export default function CustomImagesPage() {
         {/* List */}
         <section className="mt-2">
           {loading && images.length === 0 ? (
-            <div className="border border-white/[0.06] bg-[#111216] rounded-[6px] overflow-hidden">
+            <div className="vm-panel overflow-hidden">
               {[1, 2].map((i) => (
                 <div key={i} className="h-[64px] border-b border-white/[0.04] last:border-b-0 animate-pulse bg-white/[0.015]" />
               ))}
             </div>
-          ) : images.length === 0 ? (
+          ) : !images.length && failed ? null : images.length === 0 ? (
             <EmptyState onImport={() => setShowImport(true)} />
           ) : (
-            <div className="border border-white/[0.06] bg-[#111216] rounded-[6px] overflow-hidden">
+            <div className="vm-panel overflow-hidden">
               <div className="hidden md:grid grid-cols-[minmax(0,1.6fr)_minmax(80px,1fr)_minmax(90px,0.8fr)_minmax(110px,0.9fr)_72px] gap-3 px-5 py-2.5 border-b border-white/[0.06] bg-white/[0.015]">
                 <ColHead>Image</ColHead>
                 <ColHead>Source</ColHead>
@@ -168,7 +165,7 @@ export default function CustomImagesPage() {
                 const st = STATUS_META[img.status] ?? { color: 'rgba(255,255,255,0.4)', label: img.status };
                 return (
                   <div key={img.id}
-                    className="grid grid-cols-1 md:grid-cols-[minmax(0,1.6fr)_minmax(80px,1fr)_minmax(90px,0.8fr)_minmax(110px,0.9fr)_72px] gap-3 px-5 py-3 border-b border-white/[0.04] last:border-b-0 items-center hover:bg-white/[0.015] transition-colors">
+                    className="grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1.6fr)_minmax(80px,1fr)_minmax(90px,0.8fr)_minmax(110px,0.9fr)_72px] gap-3 px-5 py-3 border-b border-white/[0.04] last:border-b-0 items-center hover:bg-white/[0.015] transition-colors">
                     {/* Name */}
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="h-9 w-9 shrink-0 inline-flex items-center justify-center border border-white/[0.08] bg-[#0d0e11] rounded-[6px] text-white/70">
@@ -187,19 +184,19 @@ export default function CustomImagesPage() {
                       {img.source_type === 'snapshot' ? 'Snapshot' : img.source_type === 'upload' ? 'Upload' : 'URL'}
                     </span>
                     {/* Size */}
-                    <span className={`${MONO} hidden md:block text-right text-[11.5px] text-white/65 tabular-nums`}>
+                    <span className={`${MONO} col-start-1 row-start-2 md:col-auto md:row-auto text-left md:text-right text-[11.5px] text-white/65 tabular-nums`}>
                       {img.size_gb > 0 ? `${img.size_gb} GB` : '—'}
                     </span>
                     {/* Status */}
-                    <span className={`${MONO} hidden md:inline-flex items-center gap-1.5 text-[10.5px] uppercase tracking-[0.12em] font-semibold`} style={{ color: st.color }}>
+                    <span className={`${MONO} inline-flex col-start-2 row-start-2 md:col-auto md:row-auto items-center gap-1.5 text-[10.5px] uppercase tracking-[0.12em] font-semibold`} style={{ color: st.color }}>
                       <span className={`h-1.5 w-1.5 rounded-full ${st.pulse ? 'animate-pulse' : ''}`} style={{ background: st.color }} />
                       {st.label}
                     </span>
                     {/* Actions */}
-                    <div className="flex items-center justify-end">
-                      <button type="button" onClick={() => onDelete(img)} disabled={img.status === 'deleting'}
+                    <div className="flex items-center justify-end col-start-2 row-start-1 md:col-auto md:row-auto">
+                      <button type="button" aria-label={`Delete image ${img.name}`} onClick={() => onDelete(img)} disabled={loading || failed || img.status === 'deleting'}
                         title="Delete image"
-                        className="h-7 w-7 inline-flex items-center justify-center text-white/35 hover:text-red-400 hover:bg-red-500/10 rounded-[4px] transition-colors disabled:opacity-40">
+                        className="h-9 w-9 inline-flex items-center justify-center text-white/65 hover:text-red-400 hover:bg-red-500/10 rounded-[4px] transition-colors disabled:opacity-40">
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
@@ -309,13 +306,13 @@ function Field({ label, children, full }: { label: string; children: React.React
 function StatTile({ label, value, suffix, hint, tone }: { label: string; value: string; suffix?: string; hint?: string; tone?: 'blue' | 'green' }) {
   const dot = tone === 'blue' ? ACCENT : tone === 'green' ? '#4ade80' : 'rgba(255,255,255,0.55)';
   return (
-    <div className="border border-white/[0.06] bg-[#111216] rounded-[6px] px-5 py-4 flex flex-col gap-2.5">
+    <div className="flex min-w-0 flex-col gap-2.5">
       <div className="flex items-center gap-2">
         <span className="h-1 w-1 rounded-full shrink-0" style={{ background: dot, boxShadow: dot.startsWith('rgba') ? 'none' : `0 0 5px ${dot}` }} />
         <span className={`${MONO} text-[10px] uppercase tracking-[0.14em] font-semibold text-white/45`}>{label}</span>
       </div>
       <div className="flex items-baseline gap-1">
-        <span style={SERIF_STYLE} className="text-[32px] leading-none font-bold tabular-nums tracking-[-0.035em] text-white">{value}</span>
+        <span style={SERIF_STYLE} className="break-all text-xl sm:text-[30px] leading-none font-semibold tabular-nums tracking-[-0.035em] text-white">{value}</span>
         {suffix && <span style={SERIF_STYLE} className="text-[14px] text-white/40 font-medium">{suffix}</span>}
       </div>
       {hint && <p className={`${MONO} text-[10.5px] text-white/40 mt-auto`}>{hint}</p>}
@@ -340,8 +337,7 @@ function EmptyState({ onImport }: { onImport: () => void }) {
       </div>
       <h3 className="relative z-10 text-[18px] font-semibold tracking-[-0.015em] text-white">No custom images yet</h3>
       <p className={`${MONO} relative z-10 mt-2 max-w-sm mx-auto text-[11.5px] text-white/45 leading-relaxed`}>
-        Import a cloud image by URL to deploy your own OS. It shows up in the deploy
-        picker right away.
+        Import a cloud image by URL for use with compatible servers.
       </p>
       <div className="relative z-10 mt-5">
         <button type="button" onClick={onImport}

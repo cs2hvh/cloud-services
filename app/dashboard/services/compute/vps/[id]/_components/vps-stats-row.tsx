@@ -135,15 +135,15 @@ export function VpsStatsRow({
       ];
 
   return (
-    <div className="mt-2 mb-8 grid grid-cols-2 lg:grid-cols-4 gap-2">
+    <div className="vm-metrics mt-2 mb-7">
       {stats.map((s) => (
         <div
           key={s.label}
-          className="border border-white/[0.06] bg-[#111216] rounded-[5px] p-4 flex flex-col gap-2.5"
+          className="relative flex flex-col justify-between gap-2.5"
         >
           {/* Top: label + Live pill */}
           <div className="flex items-center justify-between">
-            <span className={`${MONO} text-[10px] uppercase tracking-[0.14em] text-white/45`}>
+            <span className={`${MONO} text-[10.5px] uppercase tracking-[0.12em] text-white/60`}>
               {s.label}
             </span>
             {s.live && (
@@ -155,10 +155,10 @@ export function VpsStatsRow({
           </div>
 
           {/* Big value */}
-          <div className="flex items-baseline">
+          <div className="flex min-w-0 flex-wrap items-baseline">
             <span
               style={SERIF_STYLE}
-              className={`text-[30px] leading-none font-bold tabular-nums tracking-[-0.035em] ${
+              className={`break-all text-[23px] sm:text-[30px] leading-none font-semibold tabular-nums tracking-[-0.035em] ${
                 s.warn ? 'text-amber-300' : 'text-white'
               }`}
             >
@@ -170,8 +170,8 @@ export function VpsStatsRow({
           </div>
 
           {/* Sparkline bars or single bar */}
-          {s.spark && s.spark.length > 0 && (
-            <div className="h-8 flex items-end gap-[2px]" aria-hidden="true">
+          {s.spark && s.spark.length > 0 && String(s.value).length <= 6 && (
+            <div className="hidden @[1080px]:flex absolute top-6 right-6 h-9 w-[24%] items-end gap-[2px]" aria-hidden="true">
               {s.spark.map((h, i) => (
                 <div
                   key={i}
@@ -199,7 +199,7 @@ export function VpsStatsRow({
           )}
 
           {/* Sub line */}
-          <div className={`${MONO} flex items-center justify-between text-[10.5px] text-white/40`}>
+          <div className={`${MONO} flex items-center justify-between text-[11px] text-white/55`}>
             <span>{s.sub.left}</span>
             {s.sub.right && <span className="text-white/75">{s.sub.right}</span>}
           </div>

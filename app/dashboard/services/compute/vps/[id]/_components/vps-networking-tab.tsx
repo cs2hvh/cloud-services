@@ -1,5 +1,7 @@
 'use client';
 
+import { SectionHead } from './vm-section-heading';
+
 import { useEffect, useState } from 'react';
 import { Copy, RefreshCw } from 'lucide-react';
 import { VpsInterfaces } from './vps-interfaces';
@@ -24,41 +26,6 @@ interface VpsNetworkingTabProps extends ServerActions {
   history: VMMetricsHistoryPoint[];
 }
 
-function SectionHead({
-  num,
-  title,
-  description,
-  action,
-}: {
-  num: string;
-  title: string;
-  description?: string;
-  action?: { label: string; icon?: React.ReactNode; onClick?: () => void };
-}) {
-  return (
-    <div className="flex items-start justify-between gap-4 mb-4">
-      <div className="flex items-start gap-3.5 min-w-0">
-        <span className={`${MONO} pt-0.5 text-[11px] font-semibold tracking-[0.06em] text-white/35 min-w-[24px]`}>
-          {num}
-        </span>
-        <div className="min-w-0">
-          <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-white mb-0.5">{title}</h3>
-          {description && <p className="text-[12px] text-white/50">{description}</p>}
-        </div>
-      </div>
-      {action && (
-        <button
-          type="button"
-          onClick={action.onClick}
-          className={`${MONO} inline-flex items-center gap-1.5 h-7 px-2.5 text-[10px] uppercase tracking-[0.12em] text-white/55 hover:text-white border border-white/[0.08] hover:border-white/[0.14] bg-transparent hover:bg-white/[0.03] rounded-[4px] transition-colors shrink-0`}
-        >
-          {action.icon}
-          {action.label}
-        </button>
-      )}
-    </div>
-  );
-}
 
 export function VpsNetworkingTab({
   server,
@@ -111,7 +78,7 @@ export function VpsNetworkingTab({
     <div className="space-y-7">
       <section aria-busy={pending}>
         <SectionHead
-          num="01"
+
           title="IP addresses"
           description={network
             ? `Last checked ${new Date(network.observed_at).toLocaleString()}`
@@ -135,14 +102,14 @@ export function VpsNetworkingTab({
               id={server.id} refresh={() => setRevision(n => n + 1)} />
           )) : <p className="text-sm text-white/60">No assigned addresses were reported.</p>
         ) : (
-          <div className="flex flex-wrap gap-4 rounded-md border border-white/10 bg-[#111216]">
+          <div className="flex flex-wrap gap-4 vm-panel">
             {server.ip && <MetaCell k="Saved IPv4" v={server.ip} mono copyValue={server.ip} onCopy={() => copyToClipboard(server.ip, 'IPv4')} />}
             {server.details?.linode?.ipv6 && <MetaCell k="Saved IPv6" v={server.details.linode.ipv6} mono />}
             {!server.ip && !server.details?.linode?.ipv6 && <MetaCell k="Saved IP" v="Unavailable" />}
           </div>
         )}
         {network && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md bg-[#111216] border border-white/10 px-5 py-4">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 vm-panel px-5 py-4">
             <span className="text-sm text-white/65">Network transfer this month</span>
             <span className={`${MONO} text-sm text-white`}>{transfer == null ? 'Unavailable' : formatBytes(transfer)}</span>
           </div>
@@ -155,12 +122,12 @@ export function VpsNetworkingTab({
       </>}
       {host && <section>
         <SectionHead
-          num="02"
+
           title={isRDP ? 'RDP connection' : 'SSH connection'}
           description="Default connection settings for this server."
         />
 
-        <div className="border border-white/[0.06] bg-[#111216] rounded-[6px] overflow-hidden">
+        <div className="vm-panel overflow-hidden">
           {/* Header strip */}
           <div className="flex items-center justify-between px-4 py-2.5 bg-[#08090b] border-b border-white/[0.06]">
             <div className={`${MONO} flex items-center gap-2 text-[10px] uppercase tracking-[0.12em] font-semibold text-white/55`}>
@@ -204,7 +171,7 @@ export function VpsNetworkingTab({
       {isRunning && metrics && latest?.net_in != null && latest.net_out != null && (
         <section>
           <SectionHead
-            num="03"
+
             title="Network throughput"
             description="Latest sample compared with the recent peak."
           />
@@ -239,7 +206,7 @@ function AddressCard({ row, copyToClipboard, id, refresh }: ServerActions & { ro
   const { address, family, scope, gateway, prefix, reverse_dns } = row;
   const cidr = prefix === null ? address : `${address}/${prefix}`;
   return (
-    <div className="mb-2 rounded-md border border-white/10 bg-[#111216]">
+    <div className="mb-2 vm-panel">
       <div className="flex items-center justify-between gap-2 px-5 py-3 border-b border-white/10">
         <div className="min-w-0">
           <div className={`${MONO} text-[10px] text-sky-400 uppercase tracking-wider`}>{SCOPE[scope]} · {family}</div>
@@ -280,7 +247,7 @@ function MetaCell({
 }) {
   return (
     <div className={`px-5 py-3 min-w-0 break-all flex flex-col gap-1 ${divider ? 'sm:border-l sm:border-white/[0.06]' : ''}`}>
-      <span className={`${MONO} text-[9.5px] uppercase tracking-[0.14em] font-semibold text-white/40`}>
+      <span className={`${MONO} text-[9.5px] uppercase tracking-[0.14em] font-semibold text-white/55`}>
         {k}
       </span>
       <span className={`text-[12.5px] text-white flex items-center gap-1.5 ${mono ? MONO : ''}`}>
@@ -326,7 +293,7 @@ function ThroughputCard({
         >
           {value}/s
         </span>
-        <span className={`${MONO} text-[10.5px] text-white/40`}>peak {peak}/s</span>
+        <span className={`${MONO} text-[10.5px] text-white/55`}>peak {peak}/s</span>
       </div>
       <div className="h-[3px] overflow-hidden bg-white/[0.06] rounded-[2px]">
         <div

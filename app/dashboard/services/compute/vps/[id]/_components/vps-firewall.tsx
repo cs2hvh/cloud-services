@@ -62,7 +62,7 @@ function Policies({ id }: { id: number }) {
   }, [id, revision]);
 
   return (
-    <section className="min-w-0 rounded-xl border border-white/10 bg-[#111216] p-5">
+    <section className="vm-panel p-4 sm:p-5">
       <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h3 className="flex items-center gap-2 font-semibold text-zinc-100"><Shield className="size-4 text-sky-400"/>Cloud firewall</h3>
         {(error || policies) && (

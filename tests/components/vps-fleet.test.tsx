@@ -102,6 +102,26 @@ describe('VM fleet', () => {
     expect(screen.getByText('node-11')).toBeInTheDocument();
   });
 
+  it('keeps status shortcuts and the compact status menu in sync with search', async () => {
+    mocks.query.mockResolvedValue({ data: [vm(1, { status: 'running' }), vm(2, { status: 'stopped' })], count: 2 });
+    render(<VPSPage />);
+    await screen.findByText('node-1');
+    const shortcut = screen.getByRole('button', { name: /Stopped 1/ });
+    fireEvent.click(shortcut);
+    expect(shortcut).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByText('node-1')).toBeNull();
+    expect(screen.getByText('node-2')).toBeInTheDocument();
+    const menu = screen.getByRole('combobox', { name: 'Status' });
+    expect(menu).toHaveValue('stopped');
+    fireEvent.change(menu, { target: { value: 'running' } });
+    expect(shortcut).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'node-2' } });
+    expect(screen.getByText('No matching machines')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(screen.getByText('node-1')).toBeInTheDocument();
+    expect(screen.getByText('node-2')).toBeInTheDocument();
+  });
+
   it('distinguishes a failed read from an empty account and retries', async () => {
     mocks.query.mockResolvedValueOnce({ error: new Error() }).mockResolvedValue({ data: [], count: 0 });
     render(<VPSPage />);

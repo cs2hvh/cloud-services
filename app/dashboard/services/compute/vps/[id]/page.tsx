@@ -125,7 +125,7 @@ export default function VMDetailPage() {
     syncHash();
     window.addEventListener('hashchange', syncHash);
     return () => window.removeEventListener('hashchange', syncHash);
-  }, [server?.id, server?.provider]);
+  }, [server]);
 
   function selectTab(value: string) {
     setActiveTab(value);
@@ -306,7 +306,7 @@ export default function VMDetailPage() {
             href="/dashboard/services/compute/vps"
             className={`${MONO} mt-6 inline-flex h-9 items-center gap-2 px-4 border border-white/[0.1] bg-transparent text-[11px] uppercase tracking-[0.14em] text-white/75 hover:text-white hover:bg-white/[0.04] transition-colors`}
           >
-            <ArrowLeft className="h-3.5 w-3.5" /> Back to VPS
+            <ArrowLeft className="h-3.5 w-3.5" /> Back to virtual machines
           </Link>
         </div>
       </PageShell>
@@ -359,15 +359,15 @@ export default function VMDetailPage() {
         monthlyCost={monthlyCost}
       />
 
-      <Tabs value={activeTab} onValueChange={selectTab} className="w-full min-w-0 mt-6" activationMode="manual">
-        <select aria-label="Server management" className="sm:hidden mb-3 h-11 rounded-lg border border-white/15 px-3 font-medium bg-[#101216] text-zinc-100" value={activeTab} onChange={event => selectTab(event.target.value)}>
+      <Tabs value={activeTab} onValueChange={selectTab} className="w-full min-w-0 mt-7" activationMode="manual">
+        <select aria-label="Server management" className="@[850px]:hidden mb-3 h-11 rounded-lg border border-white/15 px-3 font-medium bg-[#101216] text-zinc-100" value={activeTab} onChange={event => selectTab(event.target.value)}>
           {tabsForServer(server).map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
         </select>
-        <TabsList aria-label="Server management" className="hidden sm:flex mb-4 h-auto w-full justify-start gap-1 overflow-x-auto rounded-none border-b border-white/10 bg-transparent p-0">
-          {tabsForServer(server).map(({ value, label, icon: Icon }) => (
+        <TabsList aria-label="Server management" className="hidden @[850px]:flex mb-4 h-auto w-full justify-start gap-1 overflow-x-auto rounded-none border border-white/[.07] bg-[#111216] p-1.5">
+          {tabsForServer(server).map(({ value, label }) => (
             <TabsTrigger key={value} value={value}
-              className="h-12 flex-none gap-2 rounded-none border-0 border-b-2 border-transparent px-3 text-[13px] font-medium text-zinc-400 hover:text-zinc-100 data-[state=active]:border-sky-400 data-[state=active]:bg-transparent data-[state=active]:text-sky-300 data-[state=active]:shadow-none dark:data-[state=active]:bg-transparent dark:data-[state=active]:border-sky-400 dark:data-[state=active]:text-sky-300">
-              <Icon aria-hidden size={15}/>{label}
+              className="h-9 flex-none rounded-none border-0 px-3.5 text-[13px] font-medium text-zinc-300 hover:bg-white/[.04] hover:text-white data-[state=active]:bg-[#ededee] data-[state=active]:text-[#08090b] data-[state=active]:shadow-none dark:data-[state=active]:bg-[#ededee] dark:data-[state=active]:text-[#08090b]">
+                {label}
             </TabsTrigger>
           ))}
         </TabsList>
@@ -462,8 +462,8 @@ export default function VMDetailPage() {
 
 function PageShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="min-h-full min-w-0 bg-[#0a0a0b] text-zinc-100">
-      <div className="@container mx-auto max-w-[1480px] min-w-0 px-4 py-6 sm:px-7 lg:px-10 lg:py-9">{children}</div>
+    <div className="vm-page">
+      <div className="@container min-w-0">{children}</div>
     </div>
   );
 }

@@ -459,17 +459,17 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
     const activeStep = steps.findIndex(step => !step.done);
 
     return (
-        <div className="relative min-h-full bg-[#08090b] text-white">
-            <div aria-hidden="true" className="pointer-events-none absolute inset-0"
-                style={{
-                    backgroundImage: "radial-gradient(circle at 1px 1px, rgba(255,255,255,0.018) 1px, transparent 0)",
-                    backgroundSize: "28px 28px",
-                }} />
-            <div className="relative grid grid-cols-1 gap-7 px-4 py-5 sm:px-6 sm:py-6 lg:grid-cols-[minmax(0,1fr)_328px] xl:gap-10 2xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="vm-page">
+            <div className="grid grid-cols-1 gap-7 lg:grid-cols-[minmax(0,1fr)_328px] xl:gap-10 2xl:grid-cols-[minmax(0,1fr)_360px]">
                 <div className="min-w-0 @container">
-                    <h1 className="text-[30px] sm:text-[34px] leading-[1.05] tracking-[-0.02em] text-white font-semibold">
-                        Launch <span style={SERIF_STYLE} className="text-[#0095FF] font-normal">server</span>
-                    </h1>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <h1 className="text-[30px] sm:text-[34px] leading-[1.05] tracking-[-0.02em] text-white font-semibold">
+                            Launch <span style={SERIF_STYLE} className="text-[#0095FF] font-normal">server</span>
+                        </h1>
+                        <a href="#vm-summary" className="vm-command lg:!hidden" aria-label="View deployment summary">
+                            {selectedPlan ? `$${totalHourly.toFixed(5)}/hr` : 'Summary'} <span aria-hidden>↓</span>
+                        </a>
+                    </div>
                     <nav aria-label="Deployment progress" className="mt-4 mb-6 grid grid-cols-2 gap-y-4 border-y border-white/[0.07] py-3 @[620px]:grid-cols-4">
                         {steps.map((step, index) => (
                             <a key={step.target} href={`#${step.target}`} aria-current={index === activeStep ? "step" : undefined}
@@ -710,7 +710,7 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
                                 <span>Transfer</span><span>Capacity</span><span className="text-right">Hourly</span>
                             </div>
                             <div key={[selectedRegion, classTab, generation, minMemory, plansOrder, query].join(":")}
-                                className="max-h-[480px] overflow-y-auto border border-white/[0.07] bg-[#0f1115]">
+                                className="max-h-[min(55dvh,480px)] overflow-y-auto border border-white/[0.07] bg-[#0f1115]">
                                 {filteredPlans.length === 0 && (
                                     <div className="px-4 py-9 text-center text-[13px] text-white/60">
                                         {!hasCapacityData ? "Availability has not been confirmed for this region."
@@ -1002,8 +1002,8 @@ const LinodeCreate = ({ options }: { options: LinodeComputeOptions }) => {
                     )}
                 </div>
 
-                <aside className="min-w-0 self-start lg:sticky lg:top-6">
-                    <div className="overflow-hidden rounded-[5px] border border-white/[0.07] bg-[#111216]">
+                <aside id="vm-summary" className="min-w-0 scroll-mt-4 self-start lg:sticky lg:top-6">
+                    <div className="vm-panel overflow-hidden">
                         <header className="flex items-start justify-between gap-2 border-b border-white/[0.07] px-5 py-4">
                             <div className="min-w-0">
                                 <p className={`${MONO} mb-1 text-[10px] uppercase tracking-[0.14em] text-white/50`}>Configuration</p>
@@ -1155,7 +1155,7 @@ function Section({
                         title={statusLabel}>{statusLabel}</span>
                 )}
             </header>
-            <div className="border border-white/[0.07] bg-[#111216] p-4 sm:p-5">
+            <div className="vm-panel p-4 sm:p-5">
                 {children}
             </div>
         </section>

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, DatabaseBackup, Loader2, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react';
+import { Camera, Loader2, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ServerData } from './types';
 import { ServerPreferences } from './vm-controls';
@@ -31,9 +31,9 @@ interface BackupsPayload {
 type Action = 'enable' | 'cancel' | 'snapshot' | 'restore';
 type Confirmation = { action: Exclude<Action, 'restore'> } | { action: 'restore'; point: BackupEntry };
 
-const panel = 'rounded-xl border border-white/10 bg-[#111214] p-5';
+const panel = 'vm-panel p-4 sm:p-5';
 const button = 'inline-flex items-center justify-center gap-2 rounded-lg border border-white/15 px-3.5 h-9 text-sm font-medium hover:bg-white/5 disabled:opacity-40 disabled:cursor-not-allowed';
-const primary = 'inline-flex items-center justify-center gap-2 rounded-lg px-4 h-10 text-sm font-semibold bg-sky-400 hover:bg-sky-300 text-zinc-950 disabled:opacity-40 disabled:cursor-not-allowed';
+const primary = 'vm-command vm-command-primary';
 const danger = 'inline-flex items-center justify-center gap-2 rounded-lg px-4 h-10 text-sm font-semibold bg-rose-600 hover:bg-rose-500 text-white disabled:opacity-40 disabled:cursor-not-allowed';
 
 function when(value: string) {
@@ -91,7 +91,8 @@ function BackupPanel({ server }: { server: ServerData }) {
 
   useEffect(() => {
     void refresh();
-    return () => { lastRead.current++; };
+    const reads = lastRead;
+    return () => { reads.current++; };
   }, [refresh]);
 
   const snapshot = data?.backups.snapshot;
@@ -176,7 +177,7 @@ function BackupPanel({ server }: { server: ServerData }) {
       {errors}
       <section className={panel}>
         <div className="flex items-center justify-between flex-wrap gap-3">
-          <h3 className="flex items-center gap-2.5 text-base font-semibold"><DatabaseBackup className="size-5 text-sky-300" />
+          <h3 className="vm-section-title flex items-center gap-2.5">
             Backups {data.enabled ? 'enabled' : 'off'}
           </h3>
           <button type="button" className={button} disabled={loading || acting} onClick={() => void refresh()}>
@@ -197,7 +198,7 @@ function BackupPanel({ server }: { server: ServerData }) {
         <ServerPreferences server={server} schedule />
 
         <section className={panel}>
-          <h3 className="text-base font-semibold">Manual snapshot</h3>
+          <h3 className="vm-section-title">Manual snapshot</h3>
           <p className="mt-1 mb-4 text-[13px] text-zinc-400">
             {replace ? 'Taking a new snapshot permanently replaces the current one.' : 'Save the current state of your local disks.'}
           </p>
@@ -211,7 +212,7 @@ function BackupPanel({ server }: { server: ServerData }) {
         </section>
 
         <section className={panel}>
-          <h3 className="text-base font-semibold">Restore points</h3>
+          <h3 className="vm-section-title">Restore points</h3>
           {!entries.length && <p className="mt-3 text-sm text-zinc-400">No restore points yet. Take a snapshot or wait for the next scheduled backup.</p>}
           {entries.map(b => {
             const state = restoreLabel(b);

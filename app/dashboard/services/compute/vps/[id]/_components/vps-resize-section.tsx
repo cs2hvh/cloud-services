@@ -33,8 +33,8 @@ type ResizePlan = Specs & {
 };
 type ResizeData = { current: Specs & { tier: string }; plans: ResizePlan[] };
 
-const panel = '@container min-w-0 overflow-hidden rounded-xl border border-white/10 bg-[#101216] text-sm text-zinc-100';
-const primary = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-sky-400 px-4 py-2 text-sm font-semibold text-slate-950 transition-colors hover:bg-sky-300 disabled:cursor-not-allowed disabled:opacity-45';
+const panel = '@container vm-panel overflow-hidden text-sm text-zinc-100';
+const primary = 'vm-command vm-command-primary';
 const secondary = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-white/15 px-4 py-2 text-sm font-medium text-zinc-200 transition-colors hover:bg-white/5 disabled:opacity-45';
 
 function specs({ vcpu, memoryMB, diskGB }: Specs) {
@@ -209,7 +209,7 @@ function ResizePanel({ server, onRefresh }: Props) {
             data?.plans.some(p => family(p) === option)).map(option => (
             <button type="button" key={option} aria-pressed={tier === option} disabled={submitting}
               onClick={() => { setTier(option); select(''); }}
-              className={`rounded-md px-3 py-2 text-xs font-medium transition-colors sm:text-sm ${tier === option ? 'bg-sky-400/15 text-sky-200' : 'text-zinc-400 hover:text-white'}`}>
+              className={`rounded-md px-3 py-2 text-xs font-medium transition-colors sm:text-sm ${tier === option ? 'bg-[#ededee] text-[#08090b]' : 'text-zinc-400 hover:text-white'}`}>
               {families[option]}
             </button>
           ))}

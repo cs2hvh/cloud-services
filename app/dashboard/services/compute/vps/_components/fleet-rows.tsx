@@ -6,7 +6,6 @@ import { Activity, Copy, Loader2, MoreHorizontal, Network, Power, PowerOff, Rota
 import { toast } from 'sonner';
 import { useConfirm } from '@/components/ui/confirm';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { RegionFlag } from '@/components/ui/region-flag';
 import { OsImg } from '@/components/dashboard/compute/vps/os-icons';
 import { copyToClipboard } from '@/lib/utils/safe-clipboard';
 import { formatPlanSlug } from '@/lib/pricing/plan-display';
@@ -15,7 +14,7 @@ import { StateBadge, focus } from './fleet-summary';
 
 type Action = 'start' | 'stop' | 'reboot' | 'delete';
 const actionName = { start: 'Start', stop: 'Shut down', reboot: 'Reboot', delete: 'Delete' };
-const columns = '@4xl:grid-cols-[minmax(0,1.7fr)_minmax(0,.85fr)_minmax(0,1fr)_minmax(0,1.15fr)_minmax(0,.9fr)_2.25rem]';
+const columns = '@5xl:grid-cols-[minmax(0,1.4fr)_minmax(0,.82fr)_minmax(0,1.3fr)_minmax(0,.9fr)_minmax(0,1.04fr)_.57fr_minmax(0,.8fr)_2.25rem]';
 
 function Actions({ row, refresh, stale }: { row: FleetRow; refresh: () => void; stale: boolean }) {
   const [busy, setBusy] = useState(false);
@@ -69,7 +68,7 @@ function Actions({ row, refresh, stale }: { row: FleetRow; refresh: () => void; 
           {busy ? <Loader2 className="size-4 animate-spin" /> : <MoreHorizontal className="size-5" />}
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-48 rounded-lg border-white/10 bg-[#18191d] text-zinc-100">
+      <DropdownMenuContent align="end" className="vm-workspace w-48 rounded-[4px] border-white/10 bg-[#171a20] text-zinc-100 [&_[data-highlighted]]:bg-[#29303a]">
         {shortcuts.map(({ label, icon: Icon, tab }) => (
           <DropdownMenuItem key={tab} asChild>
             <Link href={`${path}#${tab}`}><Icon />{label}</Link>
@@ -111,55 +110,62 @@ export function FleetRows({ rows, hosts, refresh, stale }: {
 }) {
   return (
     <>
-      <div aria-hidden className={`hidden @4xl:grid ${columns} items-center gap-4 border-y border-white/10 bg-white/[.025] px-5 py-3 text-xs font-medium text-zinc-400`}>
-        <span>Machine</span><span>Status</span><span>Region</span><span>IP address</span>
+      <div aria-hidden className={`vm-caption hidden @5xl:grid ${columns} items-center gap-4 px-4 pb-2`}>
+        <span>Machine</span><span>Status</span><span>Configuration</span>
+        <span>Region</span><span>IPv4</span><span>Backups</span>
         <span className="text-right">Hourly rate</span>
       </div>
-      <ul aria-label="Virtual machines" className="divide-y divide-white/[.08] border-t border-white/10 @4xl:border-t-0">
+      <ul aria-label="Virtual machines" className="divide-y divide-white/[.065] border border-white/[.075] bg-[#0f1115]">
         {rows.map(row => {
           const path = VPS_PATH + '/' + row.id;
           const region = regionName(row, hosts);
           const rate = hourlyRate(row);
           const plan = formatPlanSlug(row.plan_slug);
           const progress = row.progress !== null ? Number(row.progress) : NaN;
+          const family = plan?.includes('-highmem-') ? 'High Memory' : plan?.includes('-premium-') ? 'Premium CPU'
+            : row.tier === 'dedicated' ? 'Dedicated CPU' : row.tier === 'shared' ? 'Shared CPU' : null;
           return (
-            <li key={row.id} className={`relative grid grid-cols-2 ${columns} items-center gap-x-4 gap-y-3 p-4 @4xl:px-5 transition-colors hover:bg-white/[.025] focus-within:bg-white/[.025]`}>
-              <div className="col-span-2 flex min-w-0 items-center gap-3 pr-10 @4xl:col-span-1 @4xl:pr-0">
-                <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#1b1c20]">
-                  <OsImg name={row.os || ''} size={19} />
-                </span>
+            <li key={row.id} className={`relative grid grid-cols-2 ${columns} items-center gap-x-4 gap-y-3 px-4 py-3.5 text-[13px] hover:bg-white/[.025] focus-within:bg-white/[.025]`}>
+              <div className="col-span-2 flex min-w-0 items-center gap-3 pr-10 @5xl:col-span-1 @5xl:pr-0">
+                <OsImg name={row.os || ''} size={20} className="shrink-0" />
                 <div className="min-w-0">
                   <Link href={path} title={row.name}
-                    className={`block truncate rounded-sm text-sm font-semibold text-zinc-100 hover:text-sky-300 ${focus}`}>
+                    className={`block truncate font-semibold tracking-[-.01em] text-white hover:text-[#58b8ff] ${focus}`}>
                     {row.name}
                   </Link>
-                  <p className="mt-1 truncate text-xs text-zinc-400" title={[row.os, plan].filter(Boolean).join(' · ')}>
-                    {row.cpu_cores ?? '—'} vCPU · {formatRam(row.memory_mb)} · {row.disk_gb ?? '—'} GB disk
-                  </p>
-                  <p className="mt-1 truncate text-xs text-zinc-400">
-                    {[row.os, row.tier === 'dedicated' ? 'Dedicated' : null, row.backups === 'true' ? 'Backups on' : null].filter(Boolean).join(' · ')}
+                  <p className="mt-1 truncate text-[11px] text-zinc-400" title={[row.os, plan].filter(Boolean).join(' · ')}>
+                    {row.os || 'OS unavailable'}
                   </p>
                 </div>
               </div>
               <div className="min-w-0">
                 <StateBadge value={row.status} />
                 {row.status === 'provisioning' && Number.isFinite(progress) && progress >= 0 && progress <= 100 && (
-                  <progress aria-label="Operation progress" className="mt-1 block h-1 w-full max-w-24 accent-sky-400" value={progress} max={100} />
+                  <progress aria-label="Operation progress" className="mt-1 block h-1 w-full max-w-24 accent-[#0095ff]" value={progress} max={100} />
                 )}
                 {row.stage === 'failed' && !['failed', 'error'].includes(row.status || '') && (
                   <Link href={path} className={`block text-xs text-amber-300 ${focus}`}>Last task failed</Link>
                 )}
               </div>
-              <div className="flex min-w-0 items-center justify-end gap-2 text-[13px] text-zinc-300 @4xl:justify-start">
-                <RegionFlag region={row.provider === 'linode' ? row.location : null} name={region} className="shrink-0" />
-                <span className="truncate" title={region}>{region}</span>
+              <div className="min-w-0 text-right tabular-nums @5xl:text-left">
+                <span className="font-medium">{row.cpu_cores ?? '—'} vCPU · {formatRam(row.memory_mb)}</span>
+                <p className="mt-1 text-[11px] text-zinc-400">{row.disk_gb ?? '—'} GB disk{family && ' · ' + family}</p>
               </div>
-              <div className="min-w-0 text-xs"><Address address={row.ip} /></div>
+              <div className="min-w-0 text-zinc-300">
+                <span className="block truncate" title={region}>{region}</span>
+                {row.provider === 'linode' && row.location && region !== row.location &&
+                  <span className="mt-1 block truncate font-mono text-[11px] text-zinc-500">{row.location}</span>}
+              </div>
+              <div className="min-w-0 text-right text-xs @5xl:text-left"><Address address={row.ip} /></div>
+              <div className="text-xs text-zinc-400">
+                <span className="@5xl:hidden">Backups </span>
+                {row.backups === 'true' ? 'On' : row.backups === 'false' ? 'Off' : '—'}
+              </div>
               <div className="text-right tabular-nums">
-                <span className="text-[13px] font-medium text-zinc-100">{rateLabel(rate)}{rate !== null && <span className="text-xs text-zinc-400">/h</span>}</span>
-                {rate !== null && <p className="mt-1 text-xs text-zinc-400">{estimateLabel(rate)}/mo</p>}
+                <span className="font-mono text-[13px] font-medium text-white">{rateLabel(rate)}{rate !== null && <span className="text-[11px] text-zinc-400">/h</span>}</span>
+                {rate !== null && <p className="mt-0.5 text-[11px] text-zinc-400">{estimateLabel(rate)}/mo</p>}
               </div>
-              <div className="absolute right-3 top-3 @4xl:static">
+              <div className="absolute right-3 top-3 @5xl:static">
                 <Actions row={row} refresh={refresh} stale={stale} />
               </div>
             </li>

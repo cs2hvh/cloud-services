@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Bell, Check, Copy, Loader2, Users } from 'lucide-react';
+import { Check, Copy, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { copyToClipboard } from '@/lib/utils/safe-clipboard';
 import type { AlertRule, FleetGrant, FleetRequest } from '@/lib/services/compute/fleet-management';
@@ -44,12 +44,10 @@ export function AccessPanel({ id, alerts = false }: { id: number; alerts?: boole
   }, [open, request, revision]);
 
   const rule = view?.rule;
-  const Icon = alerts ? Bell : Users;
-  return <section className="rounded-xl border border-white/10 bg-[#101216] p-5">
+  return <section className="vm-panel p-4 sm:p-5">
     <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full text-left items-center gap-3">
-      <Icon size={18} className="text-sky-300 shrink-0"/>
-      <span className="flex-1 font-semibold">{alerts ? 'Alerts & maintenance' : 'Team access'}</span>
-      <span className="text-sky-300 text-sm">{open ? 'Close' : 'Manage'}</span>
+      <span className="flex-1 text-base font-semibold tracking-tight">{alerts ? 'Alerts & maintenance' : 'Team access'}</span>
+      <span className="text-[#58b8ff] text-[13px] font-medium">{open ? 'Close' : 'Manage'}</span>
     </button>
     {open && <div className="mt-4 space-y-4 border-t border-white/10 pt-4">
       {error && <div role="alert" className="text-sm text-amber-200">{error} <button type="button" className="underline" onClick={() => setRevision(n=>n+1)}>Retry</button></div>}

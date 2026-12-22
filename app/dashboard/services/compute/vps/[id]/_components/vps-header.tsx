@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { AlertCircle, ChevronRight, Clock, Copy, Loader2, MapPin, Play, Power, RotateCw, SquareTerminal } from 'lucide-react';
+import { AlertCircle, ChevronRight, Copy, Loader2 } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import { OsImg } from '@/components/dashboard/compute/vps/os-icons';
@@ -21,7 +21,7 @@ interface VpsHeaderProps {
   onConsole?: () => void;
 }
 
-const action = 'inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-white/10 bg-white/[.035] px-3.5 text-sm font-medium text-zinc-200 transition-colors hover:bg-white/[.08] focus-visible:ring-2 focus-visible:ring-sky-400 disabled:cursor-not-allowed disabled:opacity-50';
+const action = 'vm-command';
 
 export function VpsHeader({ server, uptime, actingPower, onPowerAction, onConsole }: VpsHeaderProps) {
   const [confirm, setConfirm] = useState<'stop' | 'reboot' | null>(null);
@@ -31,12 +31,11 @@ export function VpsHeader({ server, uptime, actingPower, onPowerAction, onConsol
   const failed = ['error', 'failed'].includes(server.status);
   const info = server.details?.provisioning;
   const region = server.displayRegion || server.region;
-  const tone = running ? 'text-emerald-300 bg-emerald-400/10' : failed
-    ? 'text-rose-300 bg-rose-400/10' : stopped ? 'text-zinc-300 bg-zinc-400/10' : 'text-amber-200 bg-amber-300/10';
+  const tone = running ? 'text-emerald-300' : failed ? 'text-rose-300' : stopped ? 'text-zinc-300' : 'text-amber-200';
 
   return (
     <header className="mb-6">
-      <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-[13px] text-zinc-400 mb-6">
+      <nav aria-label="Breadcrumb" className="vm-caption flex flex-wrap items-center gap-2 mb-4">
         <Link href="/dashboard/services/compute" className="hover:text-white">Compute</Link>
         <ChevronRight size={13} />
         <Link href="/dashboard/services/compute/vps" className="hover:text-white">Virtual machines</Link>
@@ -44,43 +43,43 @@ export function VpsHeader({ server, uptime, actingPower, onPowerAction, onConsol
         <span className="font-mono text-xs text-zinc-300">#{server.id}</span>
       </nav>
 
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+      <div className="flex flex-col @[850px]:flex-row @[850px]:items-center justify-between gap-4">
         <div className="flex gap-4 items-center min-w-0">
-          <div className="hidden sm:grid place-items-center size-14 shrink-0 rounded-xl bg-zinc-900 border border-white/10">
-            <OsImg name={server.os} size={30} className="size-8" />
+          <div className="hidden sm:grid place-items-center size-12 shrink-0">
+            <OsImg name={server.os} size={36} className="size-9" />
           </div>
           <div className="min-w-0">
             <div className="flex gap-x-3 gap-y-2 items-center flex-wrap">
-              <h1 title={server.name} className="truncate text-2xl sm:text-[28px] font-semibold tracking-tight">{server.name}</h1>
-              <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 capitalize text-xs font-medium ${tone}`}>
+              <h1 title={server.name} className="min-w-0 truncate text-[27px] sm:text-[34px] leading-tight font-semibold tracking-[-.025em]">{server.name}</h1>
+              <span className={`inline-flex items-center gap-2 font-mono text-[11px] font-medium uppercase tracking-[.1em] ${tone}`}>
                 <span className="size-1.5 rounded-full bg-current" />{server.status}
               </span>
             </div>
-            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-zinc-400">
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[13px] text-zinc-400">
               <span>{server.os}</span>
-              {region && <span className="inline-flex gap-1.5 items-center"><MapPin size={14}/>{region}</span>}
+              {region && <span className="inline-flex gap-1.5 items-center">{region}</span>}
               {server.ip && <button type="button" title="Copy primary IP" aria-label={`Copy primary IP ${server.ip}`}
                 className="inline-flex gap-1.5 items-center hover:text-sky-300 font-mono text-xs"
                 onClick={() => copyToClipboard(server.ip).then(ok => ok ? toast.success('Address copied') : toast.error('Could not copy address'))}>
                 {server.ip} <Copy size={13}/>
               </button>}
-              {running && uptime && <span className="inline-flex gap-1.5 items-center"><Clock size={14}/>Up {uptime}</span>}
+              {running && uptime && <span className="inline-flex gap-1.5 items-center">Up {uptime}</span>}
             </div>
           </div>
         </div>
 
         <div className="flex items-center flex-wrap gap-2 shrink-0">
-          {onConsole && <button type="button" className={action} onClick={onConsole}><SquareTerminal size={16}/>Console</button>}
+          {onConsole && <button type="button" className={action + ' vm-command-primary'} onClick={onConsole}>Console</button>}
           {running && <>
             <button type="button" className={action} disabled={actingPower} onClick={() => setConfirm('reboot')}>
-              <RotateCw size={15}/>Restart
+              Restart
             </button>
-            <button type="button" className={action + ' hover:text-rose-300'} disabled={actingPower} onClick={() => setConfirm('stop')}>
-              <Power size={15}/>Stop
+            <button type="button" className={action + ' hover:!text-rose-300'} disabled={actingPower} onClick={() => setConfirm('stop')}>
+              Stop
             </button>
           </>}
-          {stopped && <button type="button" className={action + ' bg-sky-400/15 text-sky-300'} disabled={actingPower}
-            onClick={() => onPowerAction('start')}><Play size={15}/>Start</button>}
+          {stopped && <button type="button" className={action + ' !border-emerald-400/25 !text-emerald-300'} disabled={actingPower}
+            onClick={() => onPowerAction('start')}>Start</button>}
           {actingPower && <Loader2 className="animate-spin text-sky-300" size={16} aria-label="Sending request" />}
         </div>
       </div>
@@ -95,7 +94,7 @@ export function VpsHeader({ server, uptime, actingPower, onPowerAction, onConsol
       </div>}
 
       <AlertDialog open={!!confirm} onOpenChange={open => { if (!open) setConfirm(null); }}>
-        <AlertDialogContent className="bg-[#101216] border-white/10 text-white">
+        <AlertDialogContent className="vm-workspace rounded-[5px] bg-[#111216] border-white/10 text-white">
           <AlertDialogHeader>
             <AlertDialogTitle className="break-all">{confirm === 'stop' ? 'Stop' : 'Restart'} {server.name}?</AlertDialogTitle>
             <AlertDialogDescription className="text-zinc-400">
@@ -105,7 +104,7 @@ export function VpsHeader({ server, uptime, actingPower, onPowerAction, onConsol
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel className="bg-transparent border-white/15">Cancel</AlertDialogCancel>
-            <AlertDialogAction className="bg-sky-400 text-zinc-950 hover:bg-sky-300" onClick={() => { if (confirm) onPowerAction(confirm); }}>
+            <AlertDialogAction className="vm-command vm-command-primary" onClick={() => { if (confirm) onPowerAction(confirm); }}>
               {confirm === 'stop' ? 'Stop server' : 'Restart server'}
             </AlertDialogAction>
           </AlertDialogFooter>

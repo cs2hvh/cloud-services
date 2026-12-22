@@ -55,7 +55,7 @@ export function StorageDetail({ endpoint, selection, close }: {
 
   return (
     <Dialog open onOpenChange={open => { if (!open) close(); }}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto border-white/10 bg-[#101216] text-white">
+      <DialogContent className="vm-workspace rounded-[5px] max-h-[90dvh] overflow-y-auto border-white/10 bg-[#101216] text-white">
         <DialogHeader>
           <DialogTitle className="break-all pr-6">{disk?.label || profile?.label || 'Storage details'}</DialogTitle>
           <DialogDescription>{selection.key === 'disk_id' ? 'Local disk' : 'Boot profile'}</DialogDescription>

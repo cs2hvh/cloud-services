@@ -146,7 +146,7 @@ export function VpsStorageDialog({ selection, inventory, serverName, onClose, on
 
   return (
     <Dialog open onOpenChange={open => { if (!open && !submitting) onClose(); }}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto border-white/10 bg-[#111216] text-white">
+      <DialogContent className="vm-workspace rounded-[5px] max-h-[90dvh] overflow-y-auto border-white/10 bg-[#111216] text-white">
         <DialogHeader>
           <p className="mb-1 break-words pr-6 font-mono text-[11px] text-white/55">{serverName}</p>
           <DialogTitle className="break-words">{titles[action]}{target ? ` · ${target.label}` : ''}</DialogTitle>

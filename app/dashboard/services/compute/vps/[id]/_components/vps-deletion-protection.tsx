@@ -64,7 +64,7 @@ function ProtectionControl({ server }: { server: ServerData }) {
   const canChange = guard && !guard.deleting && (guard.enabled || guard.canEnable);
 
   return (
-    <section aria-label="Deletion protection" className="rounded-lg border border-white/10 bg-[#111216] p-5 space-y-4">
+    <section aria-label="Deletion protection" className="vm-panel p-4 sm:p-5 space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex gap-3 flex-1 min-w-[185px]">
           <ShieldCheck aria-hidden className={`mt-0.5 h-5 w-5 shrink-0 ${guard?.enabled ? 'text-emerald-400' : 'text-white/55'}`} />

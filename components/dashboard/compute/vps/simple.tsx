@@ -1,12 +1,8 @@
 "use client";
 
-// VPS create — editorial single-page form matching the database/new
-// pattern. Numbered sections on the left with live status pills, sticky
-// right summary with SSH/RDP connection preview, big Nunito monthly
-// price, and gradient brand-blue Deploy CTA. Wiring unchanged.
+// Legacy VM creation uses the same display conventions as the regional catalog.
 
 import { useEffect, useMemo, useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import { RegionFlag } from "@/components/ui/region-flag";
 import { useRouter } from "next/navigation";
@@ -16,7 +12,7 @@ import {
     ChevronLeft,
     HardDrive,
     Loader2,
-    MapPin,
+
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -107,8 +103,8 @@ const VPSSelect = ({ computeOptions }: { computeOptions: ComputeOptions }) => {
     const router = useRouter();
 
     const regions = computeOptions.regions;
-    const allPlans = computeOptions.plans ?? [];
-    const planAvailability = computeOptions.planAvailability ?? {};
+    const allPlans = useMemo(() => computeOptions.plans ?? [], [computeOptions.plans]);
+    const planAvailability = useMemo(() => computeOptions.planAvailability ?? {}, [computeOptions.planAvailability]);
 
     // ─── Derived ────────────────────────────────────────────────
     const availableOS = useMemo(() => {
@@ -336,7 +332,7 @@ const VPSSelect = ({ computeOptions }: { computeOptions: ComputeOptions }) => {
                 />
             </div>
 
-            <div className="relative z-10 px-6 py-7 sm:px-10 sm:py-9 max-w-[1760px] mx-auto">
+            <div className="relative z-10 px-4 py-5 sm:px-6 sm:py-6">
                 {/* Back link */}
                 <div className="mb-6">
                     <Link
@@ -349,7 +345,7 @@ const VPSSelect = ({ computeOptions }: { computeOptions: ComputeOptions }) => {
                 </div>
 
                 {/* Hero */}
-                <h1 className="text-[34px] sm:text-[40px] leading-[1.05] tracking-[-0.025em] text-white font-semibold mb-2">
+                <h1 className="text-[30px] sm:text-[34px] leading-[1.05] tracking-[-0.025em] text-white font-semibold mb-2">
                     Launch{" "}
                     <span style={SERIF_STYLE} className="text-[#0095FF] font-normal">
                         server
@@ -362,12 +358,12 @@ const VPSSelect = ({ computeOptions }: { computeOptions: ComputeOptions }) => {
                     networking, and storage. Hourly billing.
                 </p>
 
-                <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_360px] gap-10 items-start">
+                <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_328px] gap-7 xl:gap-10 2xl:grid-cols-[minmax(0,1fr)_360px] items-start">
                     {/* ─── LEFT: Sections ──────────────────────── */}
                     <div className="min-w-0">
                         {/* 01 Image */}
                         <Section
-                            num="01"
+
                             title="Image"
                             desc="Operating system installed on the server."
                             status={imageStatus}
@@ -438,7 +434,7 @@ const VPSSelect = ({ computeOptions }: { computeOptions: ComputeOptions }) => {
 
                         {/* 02 Region */}
                         <Section
-                            num="02"
+
                             title="Region"
                             desc="Where the server will be deployed."
                             status={regionStatus}
@@ -463,7 +459,7 @@ const VPSSelect = ({ computeOptions }: { computeOptions: ComputeOptions }) => {
 
                         {/* 03 Plan */}
                         <Section
-                            num="03"
+
                             title="Plan"
                             desc="vCPU, RAM, and storage. Shared is burstable; Dedicated pins 1:1 to cores."
                             status={planStatus}
@@ -484,13 +480,13 @@ const VPSSelect = ({ computeOptions }: { computeOptions: ComputeOptions }) => {
                                 anyPlans={allPlans.length > 0}
                                 isWindowsOrDesktop={isWindows || isDesktop}
                                 isWindows={isWindows}
-                                isDesktop={isDesktop}
+
                             />
                         </Section>
 
                         {/* 04 Details */}
                         <Section
-                            num="04"
+
                             title="Details"
                             desc="A friendly name to identify the server in your dashboard."
                             status={detailsStatus}
@@ -542,7 +538,7 @@ const VPSSelect = ({ computeOptions }: { computeOptions: ComputeOptions }) => {
 
                         {/* 05 Authentication */}
                         <Section
-                            num="05"
+
                             title={
                                 usesRDP
                                     ? "RDP authentication"
@@ -919,14 +915,12 @@ export default VPSSelect;
 type SectionStatus = "done" | "active" | "idle";
 
 function Section({
-    num,
     title,
     desc,
     status,
     statusLabel,
     children,
 }: {
-    num: string;
     title: string;
     desc: string;
     status: SectionStatus;
@@ -947,13 +941,8 @@ function Section({
         <section className="border-t border-white/[0.06] py-8 first:border-t-0 first:pt-0">
             <header className="mb-5 flex items-start justify-between gap-4">
                 <div className="flex items-start gap-4">
-                    <span
-                        className={`${MONO} text-[11px] font-semibold uppercase tracking-[0.14em] text-white/30 mt-0.5`}
-                    >
-                        {num}
-                    </span>
                     <div>
-                        <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-white">
+                        <h2 className="vm-section-title">
                             {title}
                         </h2>
                         <p
@@ -1157,7 +1146,6 @@ function PlanPicker({
     anyPlans,
     isWindowsOrDesktop,
     isWindows,
-    isDesktop,
 }: {
     plans: PlanOption[];
     selectedTier: "shared" | "dedicated";
@@ -1167,7 +1155,6 @@ function PlanPicker({
     anyPlans: boolean;
     isWindowsOrDesktop: boolean;
     isWindows: boolean;
-    isDesktop: boolean;
 }) {
     if (!anyPlans) {
         return (

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Copy, Layers, Loader2, RefreshCw } from 'lucide-react';
+import { Copy, Loader2, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { copyToClipboard } from '@/lib/utils/safe-clipboard';
@@ -68,8 +68,8 @@ export function FleetTools({ rows, owner, refresh, disabled }: {
   };
   return (
     <Dialog open={open} onOpenChange={value=>{ if(!busy){setOpen(value);reset();} }}>
-      <button type="button" className={secondary} onClick={()=>setOpen(true)}><Layers size={15}/>Fleet tools</button>
-      <DialogContent className="sm:max-w-2xl bg-[#101215] text-zinc-100 border-white/10 max-h-[90dvh] overflow-auto">
+      <button type="button" className={secondary} onClick={()=>setOpen(true)}>Fleet tools</button>
+      <DialogContent className="vm-workspace sm:max-w-2xl rounded-[5px] bg-[#111216] text-zinc-100 border-white/10 max-h-[90dvh] overflow-auto">
         <DialogHeader>
           <DialogTitle>{results.length ? 'Power request results' : review ? 'Confirm power changes' : 'Fleet tools'}</DialogTitle>
           <DialogDescription className="text-sm text-zinc-400">
@@ -89,7 +89,7 @@ export function FleetTools({ rows, owner, refresh, disabled }: {
           <div className="flex gap-2 flex-wrap">
             <input className="flex-1 min-w-32 h-10 rounded-lg bg-black/30 border border-white/15 px-3 text-sm"
               aria-label="Filter machines" placeholder="Find a machine" value={filter} onChange={e=>setFilter(e.target.value)}/>
-            <select aria-label="Power action" value={action} className={secondary} onChange={event=>{
+            <select aria-label="Power action" value={action} className="h-10 rounded-md border px-3 text-[13px]" onChange={event=>{
               setAction(event.target.value as Action); setSelected([]);
             }}>
               {Object.entries(names).map(([key, value])=><option key={key} value={key}>{value}</option>)}
@@ -100,7 +100,7 @@ export function FleetTools({ rows, owner, refresh, disabled }: {
           </div>
         </>}
         {error && !results.length && <p role="alert" className="text-sm text-amber-300">{error}</p>}
-        <div className="max-h-[43dvh] overflow-auto divide-y divide-white/10">
+        <div className="max-h-[43dvh] overflow-auto divide-y divide-white/[.07] border-y border-white/10">
           {review || results.length ? selected.map(row=>{
             const result=results.find(r=>r.id===row.id);
             return <div key={row.id} className="flex gap-3 justify-between items-center py-3 text-sm">
@@ -110,7 +110,7 @@ export function FleetTools({ rows, owner, refresh, disabled }: {
           }) : machines.map(row=>{
             const checked=selected.some(s=>s.id===row.id);
             const allowed=row.role!=='viewer' && row.status===(action==='start'?'stopped':'running');
-            return <label key={row.id} className="flex gap-3 py-3 items-center text-sm">
+            return <label key={row.id} className="flex gap-3 px-2 py-3 items-center text-sm has-checked:bg-sky-400/[.07] hover:bg-white/[.03]">
               <input type="checkbox" checked={checked} disabled={!allowed || (!checked && selected.length>=12)}
                 onChange={e=>setSelected(e.target.checked ? [...selected,row] : selected.filter(s=>s.id!==row.id))}
                 className="size-4 accent-sky-400" />

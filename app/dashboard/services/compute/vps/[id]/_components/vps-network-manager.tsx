@@ -316,7 +316,7 @@ export function VpsNetworkManager({ server }: { server: ServerData }) {
   const panel = useId();
   if (server.provider !== 'linode') return null;
   return (
-    <section className="rounded-lg border border-white/10 bg-[#111216]">
+    <section className="vm-panel">
       <button type="button" aria-expanded={open} aria-controls={panel} onClick={() => setOpen(v => !v)}
         className="flex w-full items-center gap-3 rounded-lg p-4 text-left text-sm font-semibold text-zinc-100 focus-visible:outline-sky-400">
         <SlidersHorizontal className="size-4 text-sky-300" />

@@ -8,7 +8,7 @@ import type { ServerData } from './types';
 import { VpsStorageDialog, type StorageSelection } from './vps-storage-dialog';
 import { StorageDetail, type DetailSelection } from './vps-storage-detail';
 
-const panel = 'rounded-lg border border-white/[0.09] bg-[#111216]';
+const panel = 'vm-panel';
 const mono = 'font-mono text-[11px] uppercase tracking-[0.1em] text-white/50';
 const mb = (size: number) => `${size.toLocaleString('en-US')} MB`;
 
@@ -32,7 +32,7 @@ function Section({ title, count, action, children }: {
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-white">{title}
+        <h3 className="vm-section-title">{title}
           {count != null && <span className="ml-2 rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-xs font-normal text-white/55">{count}</span>}
         </h3>
         {action}

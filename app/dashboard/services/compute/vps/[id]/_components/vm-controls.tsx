@@ -7,7 +7,7 @@ import { toast } from 'sonner';
 import type { VMEvent, SettingsChange, VMSettings, Transfer } from '@/lib/services/compute/providers/linode/management';
 import { formatBytes, type ServerData } from './types';
 
-const card = "rounded-xl border border-white/10 bg-[#101216] p-4 sm:p-5";
+const card = "vm-panel p-4 sm:p-5";
 const field = "min-w-0 h-10 rounded-lg border border-white/15 bg-[#0a0b0f] px-3 text-sm text-zinc-100 focus:border-sky-400 focus:outline-none";
 const button = "inline-flex items-center justify-center gap-2 h-10 rounded-lg border border-sky-400/25 bg-sky-400/10 px-4 text-sm font-medium text-sky-300 transition-colors hover:bg-sky-400/20 disabled:opacity-50";
 const subtle = "mt-1 text-sm leading-5 text-zinc-400";
@@ -63,16 +63,16 @@ export function ActivityTab({ server }: { server: ServerData }) {
     <section className={card}>
       <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
         <div>
-          <h2 className="font-semibold text-base">Activity history</h2>
+          <h2 className="vm-section-title">Activity history</h2>
           <p className={subtle}>Up to 100 recent server events. Times shown in your local timezone.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <select aria-label="Filter by event status" className={field} value={filter} onChange={e => setFilter(e.target.value)}>
             <option value="all">All statuses</option>
-            {Array.from(new Set(data?.map(row => row.status))).map(status => <option key={status} value={status}>{status}</option>)}
+            {Array.from(new Set(data?.map(row => row.status))).map(status => <option key={status} value={status}>{status.replaceAll('_', ' ')}</option>)}
           </select>
-          <button type="button" className={button} onClick={retry} aria-label="Refresh history"><RefreshCw size={15}/></button>
-          {rows.length > 0 && <a className={button} href={`data:text/csv;charset=utf-8,${encodeURIComponent(csv)}`} download={`vm-${server.id}-events.csv`}><Download size={15}/>Export CSV</a>}
+          <button type="button" className="vm-command" onClick={retry} aria-label="Refresh history"><RefreshCw size={15}/></button>
+          {rows.length > 0 && <a className="vm-command" href={`data:text/csv;charset=utf-8,${encodeURIComponent(csv)}`} download={`vm-${server.id}-events.csv`}><Download size={15}/>Export CSV</a>}
         </div>
       </div>
       {!data ? placeholder : !rows.length ? <p className={subtle}>No events to show for this selection.</p> :
@@ -84,7 +84,7 @@ export function ActivityTab({ server }: { server: ServerData }) {
                 <time className={caption} dateTime={row.created}>{displayTime(row.created)}</time>
               </div>
               {row.duration != null && <span className="text-xs font-mono text-zinc-500">{Math.round(row.duration)}s</span>}
-              <span className="rounded-md bg-white/5 px-2 py-1 capitalize text-xs text-zinc-200">
+              <span className="vm-caption">
                 {row.status.replaceAll('_', ' ')}{['started','in_progress'].includes(row.status) && row.progress != null ? ` · ${row.progress}%` : ''}
               </span>
             </li>
@@ -119,7 +119,7 @@ export function ServerPreferences({ server, schedule = false }: { server: Server
     const backup = data.backups;
     return (
       <section className={card}>
-        <h3 className="font-semibold">Backup schedule</h3>
+        <h3 className="vm-section-title">Backup schedule</h3>
         <p className={subtle}>Choose the daily two-hour window in UTC and the weekly restore point to retain.</p>
         {backup.last_successful && <p className="text-xs text-emerald-300 mt-2">Last successful backup · {displayTime(backup.last_successful)}</p>}
         <form className="flex flex-wrap gap-3 items-end mt-4" onSubmit={event => {
@@ -149,7 +149,7 @@ export function ServerPreferences({ server, schedule = false }: { server: Server
 
   return (
     <section className={card}>
-      <h3 className="font-semibold">Operations</h3>
+      <h3 className="vm-section-title">Operations</h3>
       <div className="divide-y divide-white/10">
         <form className="flex flex-wrap items-end justify-between gap-3 py-4" onSubmit={event => {
           event.preventDefault();
@@ -236,7 +236,7 @@ function TransferHistory({server}: {server: ServerData}) {
   const { data, placeholder } = useView<Transfer>(server.id, 'transfer&month=' + month);
   return <div className={card}>
     <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
-      <h3 className="font-semibold">Monthly traffic</h3>
+      <h3 className="vm-section-title">Monthly traffic</h3>
       <input type="month" aria-label="Traffic month" value={month} min={server.created_at.slice(0,7)} max={current}
         className={field + ' [color-scheme:dark]'} onChange={event => {
           if (event.target.value && event.target.validity.valid) setMonth(event.target.value);
