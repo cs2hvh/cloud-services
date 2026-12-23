@@ -5,9 +5,11 @@ import { destroyServer } from "@/lib/services/compute/server-lifecycle";
 import { withAdminVmLease } from "@admin/lib/compute-mutations";
 import { AuditLogService } from "@/lib/audit";
 
+import { columns, headers, withDiagnostics } from "../inventory";
+
 export const dynamic = "force-dynamic";
 
-/** Full row for a per-server detail view. */
+/** Selected inventory fields only. Never return the full provider metadata. */
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -29,7 +31,7 @@ export async function GET(
   const supabase = await createServiceClient();
   const { data, error } = await supabase
     .from("servers")
-    .select("*")
+    .select(columns)
     .eq("id", serverId)
     .maybeSingle();
 
@@ -43,7 +45,8 @@ export async function GET(
   if (!data) {
     return NextResponse.json({ error: "Server not found" }, { status: 404 });
   }
-  return NextResponse.json({ data });
+  const [row] = await withDiagnostics(supabase, [data]);
+  return NextResponse.json({ data: row }, { headers });
 }
 
 /**
@@ -75,12 +78,16 @@ export async function DELETE(
   return withAdminVmLease(supabase, serverId, "delete", async () => {
     const { data: before, error: lookupError } = await supabase
       .from("servers")
-      .select("id, name, provider, owner_email, location, status")
+      .select("id, name, provider, owner_email, location, status, owner_id")
       .eq("id", serverId)
       .maybeSingle();
 
     if (lookupError) return NextResponse.json({ error: "Unable to check server." }, { status: 503 });
     if (!before) return NextResponse.json({ error: "Server not found." }, { status: 404 });
+    const expected = request.headers.get("x-vm-target");
+    if (expected && expected !== encodeURIComponent(JSON.stringify([serverId, before.name, before.owner_id, before.status]))) {
+      return NextResponse.json({ error: "Server details changed. Refresh before deleting." }, { status: 409 });
+    }
     if (before.status === "provisioning") {
       return NextResponse.json({ error: "Wait for the current server operation to finish." }, { status: 409 });
     }

@@ -1,396 +1,268 @@
 "use client";
 
-// Linode admin — Plans: every synced linode_types row grouped by class, with
-// the linode_pricing resale controls (markup ≥ 1.0, floor ≥ 0) edited via the
-// gpu-tab.tsx draft/dirty/save-per-row pattern. The customer price column
-// recomputes live from the draft: max(list hourly × markup, floor), monthly
-// = hourly × 720 (base region; per-region overrides resolve at quote time).
-// GPU/accelerated classes are shown for completeness but are excluded from the
-// customer catalog by policy (EXCLUDED_LINODE_CLASSES).
-
-import { useEffect, useState } from "react";
-import { AlertTriangle, Loader2, RefreshCw, Save } from "lucide-react";
+import { Fragment, useState } from "react";
+import { ArrowUpRight, ChevronDown, Save } from "lucide-react";
 import { toast } from "sonner";
-
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import {
+  HOURS, MAX_AGE_HOURS, isStale, resale, stockKeys, STOCK_LABELS, type InstanceFilter, type Plan,
+  type PlanFilter, type PlansResponse, type Rates, type RegionChoice, type Stock, type StockFilter,
+} from "./catalog";
+import {
+  at, cell, control, Filter, Freshness, link, monthly, panel, rate, ReadState, Refresh, request,
+  row, small, StockCounts, thead, useRead,
+} from "./common";
 
-const MONO = "font-[var(--font-geist-mono),ui-monospace,monospace]";
-const HOURS_PER_MONTH = 720;
+type Props = { initial: PlanFilter; onInstances: (filter: InstanceFilter) => void };
+const priceInput = control + " w-full tabular-nums";
+const sizes = (mb: number) => (mb / 1024).toLocaleString("en-US", { maximumFractionDigits: 2 }) + " GB";
 
-interface PlanRow {
-    id: string;
-    label: string;
-    class: string;
-    vcpus: number;
-    memory_mb: number;
-    disk_mb: number;
-    transfer_gb: number;
-    network_out_mbps: number;
-    hourly_usd: number;
-    monthly_usd: number;
-    backups_hourly_usd: number | null;
-    type_is_active: boolean;
-    markup_pct: number;
-    floor_per_hour_usd: number;
-    pricing_is_active: boolean;
-    available_regions: number;
-    total_regions: number;
+type CoverageRow = Rates & Omit<RegionChoice, "compute"> & { stock: Stock; checked_at: string | null };
+
+function RegionalBreakdown({ typeId, markup, floor, valid, onInstances }: {
+  typeId: string; markup: number; floor: number; valid: boolean; onInstances: Props["onInstances"];
+}) {
+  const [state, setState] = useState<StockFilter>("all");
+  const { data, error, reload } = useRead<{ coverage: CoverageRow[] }>("plans?type_id=" + encodeURIComponent(typeId));
+  if (!data) return <ReadState error={error} retry={reload} name="regional comparison" />;
+  const rows = data.coverage.filter(r => state === "all" || r.stock === state);
+  return <div className="space-y-2">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <label className="flex items-center gap-2">Regional reports
+        <select value={state} className={control} onChange={e => setState(e.target.value as StockFilter)}>
+          <option value="all">All regions</option>
+          {stockKeys.map(key => <option key={key} value={key}>{STOCK_LABELS[key]}</option>)}
+        </select>
+      </label>
+      <span className={small}>{rows.length} of {data.coverage.length} regions · hourly USD using the values above</span>
+    </div>
+    <div className="max-h-80 overflow-auto rounded-lg border border-border">
+      <table className="w-full text-left text-xs tabular-nums">
+        <thead className={thead + " sticky top-0 bg-card"}><tr>
+          <th>Region</th><th>Provider stock</th><th>List</th><th>Backup list</th><th>Resale</th><th>With backups</th><th>Fleet</th>
+        </tr></thead>
+        <tbody>{rows.map(r => {
+          const quote = valid ? resale(r, markup, floor) : null;
+          return <tr key={r.id} className={row}>
+            <td className={cell}>{r.label} · {r.id}
+              {!r.is_active && <span className="ml-2 text-amber-300">Disabled</span>}
+              {r.status !== "ok" && <span className="ml-2 text-amber-300">{r.status || "No status"}</span>}
+            </td>
+            <td className={cell}>{STOCK_LABELS[r.stock]}<div className={small}>{at(r.checked_at)}</div></td>
+            <td className={cell}>{rate(r.hourly_usd)}{r.regional_compute && <div className="text-sky-300">Override</div>}</td>
+            <td className={cell}>{rate(r.backups_hourly_usd)}{r.regional_backup && <div className="text-sky-300">Override</div>}</td>
+            <td className={cell}>{quote ? rate(quote.hourly) : "—"}</td>
+            <td className={cell}>{quote?.combined == null ? "Unavailable" : rate(quote.combined)}</td>
+            <td className={cell}><button type="button" className={link + " text-xs"} onClick={() => onInstances({ type:typeId, region:r.id })}>Instances</button></td>
+          </tr>;
+        })}</tbody>
+      </table>
+      {!rows.length && <p className="p-4 text-sm text-muted-foreground">No matching regions.</p>}
+    </div>
+  </div>;
 }
 
-type Draft = PlanRow & { _dirty?: boolean };
+function PricingEditor({ plan, region, saved, onInstances }: {
+  plan: Plan; region: string; saved: () => void; onInstances: Props["onInstances"];
+}) {
+  // Draft values stay strings so clearing a field cannot reset its rate to zero.
+  const [factor, setFactor] = useState(String(plan.markup_pct));
+  const [minimum, setMinimum] = useState(String(plan.floor_per_hour_usd));
+  const [busy, setBusy] = useState(false);
+  const [compare, setCompare] = useState(false);
+  const [error, setError] = useState("");
+  const markup = Number(factor);
+  const floor = Number(minimum);
+  const valid = !!factor.trim() && !!minimum.trim() && Number.isFinite(markup) && markup >= 1 &&
+    Number.isFinite(floor) && floor >= 0;
+  const changed = !valid || markup !== plan.markup_pct || floor !== plan.floor_per_hour_usd;
+  const dirty = changed || !plan.has_pricing;
+  const preview = valid ? resale(plan, markup, floor) : null;
+  const name = region || "Base";
 
-type ClassTab = "shared" | "dedicated" | "highmem" | "premium" | "gpu" | "accelerated";
+  async function patch(values: Record<string, number | boolean>) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await request("plans", {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ type_id: plan.id, ...values }),
+      });
+      toast.success(`Saved ${plan.id}`);
+      saved();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Unable to save the plan.");
+    } finally { setBusy(false); }
+  }
 
-const CLASS_TABS: { id: ClassTab; label: string; classes: string[]; excluded?: boolean }[] = [
-    { id: "shared", label: "Shared", classes: ["nanode", "standard"] },
-    { id: "dedicated", label: "Dedicated", classes: ["dedicated"] },
-    { id: "highmem", label: "High Memory", classes: ["highmem"] },
-    { id: "premium", label: "Premium", classes: ["premium"] },
-    { id: "gpu", label: "GPU", classes: ["gpu"], excluded: true },
-    { id: "accelerated", label: "Accelerated", classes: ["accelerated"], excluded: true },
-];
-
-function round(value: number, dp: number): number {
-    const f = Math.pow(10, dp);
-    return Math.round(value * f) / f;
-}
-
-function resaleHourly(row: Draft): number {
-    return round(Math.max(row.hourly_usd * row.markup_pct, row.floor_per_hour_usd), 5);
-}
-
-function formatGB(mb: number): string {
-    return `${Math.round(mb / 1024)} GB`;
-}
-
-export default function PlansTab() {
-    const [rows, setRows] = useState<Draft[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
-    const [saving, setSaving] = useState<string | null>(null);
-    const [toggling, setToggling] = useState<string | null>(null);
-    const [classTab, setClassTab] = useState<ClassTab>("shared");
-
-    const load = () => {
-        setLoading(true);
-        setError(null);
-        fetch("/api/admin/linode/plans", { cache: "no-store" })
-            .then((r) => r.json())
-            .then((d: { ok?: boolean; plans?: PlanRow[]; error?: string }) => {
-                if (!d?.ok) {
-                    setError(d?.error ?? "Failed to load plans");
-                    return;
-                }
-                setRows(d.plans ?? []);
-            })
-            .catch(() => setError("Failed to load plans"))
-            .finally(() => setLoading(false));
-    };
-
-    useEffect(load, []);
-
-    const update = (id: string, field: "markup_pct" | "floor_per_hour_usd", raw: string) => {
-        setRows((prev) =>
-            prev.map((r) => (r.id === id ? { ...r, [field]: Number(raw) || 0, _dirty: true } : r))
-        );
-    };
-
-    const save = async (row: Draft) => {
-        if (!Number.isFinite(row.markup_pct) || row.markup_pct < 1) {
-            toast.error("Markup must be ≥ 1.000 (1.25 = 25% markup)");
-            return;
-        }
-        if (!Number.isFinite(row.floor_per_hour_usd) || row.floor_per_hour_usd < 0) {
-            toast.error("Floor must be ≥ 0");
-            return;
-        }
-        setSaving(row.id);
-        try {
-            const res = await fetch("/api/admin/linode/plans", {
-                method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    type_id: row.id,
-                    markup_pct: row.markup_pct,
-                    floor_per_hour_usd: row.floor_per_hour_usd,
-                }),
-            });
-            const data = (await res.json().catch(() => null)) as {
-                ok?: boolean;
-                error?: string;
-            } | null;
-            if (!res.ok || !data?.ok) {
-                toast.error(data?.error ?? "Failed to save");
-                return;
-            }
-            setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, _dirty: false } : r)));
-            toast.success(`Saved ${row.id}`);
-        } catch {
-            toast.error("Failed to save");
-        } finally {
-            setSaving(null);
-        }
-    };
-
-    const toggle = async (
-        row: Draft,
-        field: "pricing_is_active" | "type_is_active",
-        value: boolean
-    ) => {
-        const key = `${row.id}:${field}`;
-        setToggling(key);
-        setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, [field]: value } : r)));
-        try {
-            const res = await fetch("/api/admin/linode/plans", {
-                method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    type_id: row.id,
-                    ...(field === "pricing_is_active"
-                        ? { is_active: value }
-                        : { type_is_active: value }),
-                }),
-            });
-            const data = (await res.json().catch(() => null)) as {
-                ok?: boolean;
-                error?: string;
-            } | null;
-            if (!res.ok || !data?.ok) throw new Error(data?.error ?? "Failed to update");
-            toast.success(
-                `${row.id} ${field === "pricing_is_active" ? "selling" : "listing"} ${value ? "enabled" : "disabled"}`
-            );
-        } catch (e) {
-            // Revert the optimistic flip.
-            setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, [field]: !value } : r)));
-            toast.error(e instanceof Error ? e.message : "Failed to update");
-        } finally {
-            setToggling(null);
-        }
-    };
-
-    if (loading) {
-        return (
-            <div className="space-y-3">
-                <div className="h-9 w-full max-w-md animate-pulse border border-white/[0.08] bg-[#111216]" />
-                <div className="h-72 animate-pulse border border-white/[0.08] bg-[#111216]" />
-            </div>
-        );
-    }
-
-    if (error) {
-        return (
-            <div className="border border-red-500/20 bg-red-500/[0.06] px-5 py-8 text-center">
-                <AlertTriangle className="mx-auto h-5 w-5 text-red-400" />
-                <p className="mt-2 text-[13px] text-red-300">{error}</p>
-                <button
-                    onClick={load}
-                    className="mt-4 inline-flex h-8 items-center gap-2 border border-white/[0.1] bg-white/[0.03] px-3 text-[12px] text-white/70 hover:text-white"
-                >
-                    <RefreshCw className="h-3.5 w-3.5" /> Retry
-                </button>
-            </div>
-        );
-    }
-
-    const activeTab = CLASS_TABS.find((t) => t.id === classTab) ?? CLASS_TABS[0];
-    const visible = rows.filter((r) => activeTab.classes.includes(r.class));
-    const countFor = (t: (typeof CLASS_TABS)[number]) =>
-        rows.filter((r) => t.classes.includes(r.class)).length;
-
-    return (
-        <div className="space-y-4">
-            <p className="text-[13px] text-white/50">
-                Markup multiplies Linode&apos;s list price (1.25 = 25% markup); floor is the minimum
-                customer $/hr. Customer price = max(list × markup, floor). An edited price applies
-                to VMs created from then on — running VMs keep the rate they were sold at.
-            </p>
-
-            {/* Class sub-tabs */}
-            <div className="flex flex-wrap gap-1.5">
-                {CLASS_TABS.map((t) => {
-                    const active = t.id === classTab;
-                    return (
-                        <button
-                            key={t.id}
-                            onClick={() => setClassTab(t.id)}
-                            className={`inline-flex h-8 items-center gap-2 border px-3 text-[12.5px] font-medium transition-colors ${
-                                active
-                                    ? "border-[#0095FF]/50 bg-[#0095FF]/10 text-white"
-                                    : "border-white/[0.08] bg-white/[0.02] text-white/50 hover:text-white/80"
-                            }`}
-                        >
-                            {t.label}
-                            <span className={`${MONO} text-[11px] text-white/35`}>{countFor(t)}</span>
-                        </button>
-                    );
-                })}
-            </div>
-
-            {activeTab.excluded && (
-                <div className="flex items-start gap-2 border border-amber-500/20 bg-amber-500/[0.06] px-4 py-3">
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-                    <p className="text-[12.5px] leading-relaxed text-amber-200/90">
-                        The <span className={MONO}>{activeTab.classes.join(", ")}</span> class is
-                        excluded from the customer compute catalog by policy (GPUs are sold through
-                        the RunPod-backed GPU service). Rows are synced and shown here for
-                        completeness only.
-                    </p>
-                </div>
-            )}
-
-            <div className="overflow-hidden border border-white/[0.08] bg-[#111216]">
-                <div className="overflow-x-auto">
-                    <table className="w-full min-w-[1180px] text-left text-[13px]">
-                        <thead>
-                            <tr className="border-b border-white/[0.06] text-[10px] uppercase tracking-[0.14em] text-white/35">
-                                <th className="px-4 py-3 font-semibold">Type</th>
-                                <th className="px-4 py-3 font-semibold">Specs</th>
-                                <th className="px-4 py-3 font-semibold">Linode price</th>
-                                <th className="w-32 px-4 py-3 font-semibold">Markup (×)</th>
-                                <th className="w-32 px-4 py-3 font-semibold">Floor ($/hr)</th>
-                                <th className="px-4 py-3 font-semibold">Customer price</th>
-                                <th className="px-4 py-3 font-semibold">Availability</th>
-                                <th className="px-4 py-3 font-semibold">Active</th>
-                                <th className="w-16 px-4 py-3 font-semibold"></th>
-                            </tr>
-                        </thead>
-                        <tbody className="divide-y divide-white/[0.05]">
-                            {visible.map((row) => {
-                                const customerHourly = resaleHourly(row);
-                                const customerMonthly = round(customerHourly * HOURS_PER_MONTH, 2);
-                                const availTone =
-                                    row.total_regions === 0
-                                        ? "border-white/[0.1] bg-white/[0.04] text-white/45"
-                                        : row.available_regions === 0
-                                          ? "border-red-500/30 bg-red-500/10 text-red-400"
-                                          : row.available_regions < row.total_regions
-                                            ? "border-amber-500/30 bg-amber-500/10 text-amber-300"
-                                            : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300";
-                                return (
-                                    <tr key={row.id} className="transition-colors hover:bg-white/[0.02]">
-                                        <td className="px-4 py-3">
-                                            <p className="font-medium text-white">{row.label}</p>
-                                            <p className={`${MONO} mt-0.5 text-[11px] text-white/40`}>
-                                                {row.id}
-                                            </p>
-                                        </td>
-                                        <td className={`${MONO} px-4 py-3 text-[12px] text-white/60`}>
-                                            {row.vcpus} vCPU · {formatGB(row.memory_mb)} ·{" "}
-                                            {formatGB(row.disk_mb)} disk
-                                        </td>
-                                        <td className={`${MONO} px-4 py-3 text-[12px] text-white/60`}>
-                                            <p>${row.hourly_usd.toFixed(4)}/hr</p>
-                                            <p className="mt-0.5 text-white/40">
-                                                ${row.monthly_usd.toFixed(2)}/mo
-                                            </p>
-                                        </td>
-                                        <td className="px-4 py-3">
-                                            <Input
-                                                type="number"
-                                                step="0.001"
-                                                min="1"
-                                                value={row.markup_pct}
-                                                onChange={(e) =>
-                                                    update(row.id, "markup_pct", e.target.value)
-                                                }
-                                                className={`h-8 border-white/[0.1] bg-[#0d0e11] text-[12.5px] text-white ${MONO}`}
-                                            />
-                                        </td>
-                                        <td className="px-4 py-3">
-                                            <Input
-                                                type="number"
-                                                step="0.0001"
-                                                min="0"
-                                                value={row.floor_per_hour_usd}
-                                                onChange={(e) =>
-                                                    update(
-                                                        row.id,
-                                                        "floor_per_hour_usd",
-                                                        e.target.value
-                                                    )
-                                                }
-                                                className={`h-8 border-white/[0.1] bg-[#0d0e11] text-[12.5px] text-white ${MONO}`}
-                                            />
-                                        </td>
-                                        <td className={`${MONO} px-4 py-3 text-[12px]`}>
-                                            <p className="text-[#82adfb]">
-                                                ${customerHourly.toFixed(4)}/hr
-                                            </p>
-                                            <p className="mt-0.5 text-white/40">
-                                                ${customerMonthly.toFixed(2)}/mo
-                                            </p>
-                                        </td>
-                                        <td className="px-4 py-3">
-                                            <span
-                                                className={`${MONO} inline-flex items-center border px-2 py-0.5 text-[11px] ${availTone}`}
-                                            >
-                                                {row.available_regions}/{row.total_regions} regions
-                                            </span>
-                                        </td>
-                                        <td className="px-4 py-3">
-                                            <div className="space-y-1.5">
-                                                <div className="flex items-center gap-2">
-                                                    <Switch
-                                                        checked={row.pricing_is_active}
-                                                        disabled={
-                                                            toggling ===
-                                                            `${row.id}:pricing_is_active`
-                                                        }
-                                                        onCheckedChange={(v) =>
-                                                            void toggle(row, "pricing_is_active", v)
-                                                        }
-                                                        className="data-[state=checked]:bg-[#0095FF]"
-                                                    />
-                                                    <span className="text-[10.5px] uppercase tracking-wider text-white/35">
-                                                        Sell
-                                                    </span>
-                                                </div>
-                                                <div className="flex items-center gap-2">
-                                                    <Switch
-                                                        checked={row.type_is_active}
-                                                        disabled={
-                                                            toggling === `${row.id}:type_is_active`
-                                                        }
-                                                        onCheckedChange={(v) =>
-                                                            void toggle(row, "type_is_active", v)
-                                                        }
-                                                        className="data-[state=checked]:bg-[#0095FF]"
-                                                    />
-                                                    <span className="text-[10.5px] uppercase tracking-wider text-white/35">
-                                                        Type
-                                                    </span>
-                                                </div>
-                                            </div>
-                                        </td>
-                                        <td className="px-4 py-3">
-                                            <Button
-                                                size="sm"
-                                                disabled={!row._dirty || saving === row.id}
-                                                onClick={() => void save(row)}
-                                                className="h-8 cursor-pointer bg-[#0095FF] text-white hover:bg-[#0aa0ff] disabled:opacity-40"
-                                            >
-                                                {saving === row.id ? (
-                                                    <Loader2 className="h-3 w-3 animate-spin" />
-                                                ) : (
-                                                    <Save className="h-3 w-3" />
-                                                )}
-                                            </Button>
-                                        </td>
-                                    </tr>
-                                );
-                            })}
-                        </tbody>
-                    </table>
-                </div>
-                {visible.length === 0 && (
-                    <p className="py-10 text-center text-[13px] text-white/35">
-                        No {activeTab.label.toLowerCase()} plans synced yet. Run the catalog sync
-                        from the Overview tab.
-                    </p>
-                )}
-            </div>
+  return <div className="space-y-4 border-l-2 border-[#3987e5] bg-muted/20 p-4 sm:p-5">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h3 className="font-heading text-sm font-semibold">Pricing and visibility · {plan.id}</h3>
+        <p className={small}>Edits apply to this type across all regions. Existing VM rates stay unchanged until re-priced.</p>
+      </div>
+      <button type="button" className={link} onClick={() => onInstances({ type: plan.id, region })}>
+        Inspect instances <ArrowUpRight size={14} />
+      </button>
+    </div>
+    <div className="grid gap-5 lg:grid-cols-2">
+      <form className="space-y-3" onSubmit={e => {
+        e.preventDefault();
+        if (valid && dirty && !busy) void patch({ markup_pct: markup, floor_per_hour_usd: floor });
+      }}>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Filter label="Markup multiplier"><input type="number" required min="1" step="any" className={priceInput}
+            value={factor} disabled={busy} onChange={e => setFactor(e.target.value)} /></Filter>
+          <Filter label="Hourly floor (USD)"><input type="number" required min="0" step="any" className={priceInput}
+            value={minimum} disabled={busy} onChange={e => setMinimum(e.target.value)} /></Filter>
         </div>
-    );
+        <p className={small}>1.25 adds 25% to list rates. Only compute has a price floor. Estimates use {HOURS} hours.</p>
+        <p className={small}>Backup projections use the regional override if recorded, otherwise the base rate. Verify the customer quote before changing prices.</p>
+        {!valid && <p role="alert" className="text-xs text-amber-300">Enter a multiplier of at least 1 and a nonnegative floor.</p>}
+        {!plan.has_pricing && <p className="text-xs text-amber-300">No pricing row. The defaults shown are used until a rule is saved.</p>}
+        <Button size="sm" type="submit" disabled={busy || !valid || !dirty}><Save size={14} />{busy ? "Saving…" : "Save rates"}</Button>
+      </form>
+      <div className="rounded-lg border border-border bg-card p-4 text-sm tabular-nums">
+        <h4 className="mb-3 font-medium">{name} · {dirty ? "Draft estimate" : "Rate breakdown"}</h4>
+        <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-2 text-right [&_dt]:text-left [&_dt]:text-muted-foreground">
+          <dt>Compute list{plan.regional_compute && " · regional"}</dt><dd>{rate(plan.hourly_usd)}/h</dd>
+          <dt>Backup list{plan.regional_backup && " · regional"}</dt><dd>{rate(plan.backups_hourly_usd)}/h</dd>
+          <dt>Compute resale</dt><dd>{preview ? rate(preview.hourly) : "—"}/h</dd>
+          <dt>Backup resale</dt><dd>{preview ? rate(preview.backup) : "—"}/h</dd>
+          <dt>With backups</dt><dd>{preview?.combined != null ? rate(preview.combined) + "/h" : "Unavailable"}</dd>
+          <dt>Compute estimate</dt><dd>{preview ? monthly(preview.monthly) : "—"}/mo</dd>
+        </dl>
+      </div>
+    </div>
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-sm">
+      <label className="flex items-center gap-2"><Switch checked={plan.type_is_active}
+        disabled={busy || changed} onCheckedChange={v => void patch({ type_is_active: v })} />Type listed</label>
+      <label className="flex items-center gap-2"><Switch checked={plan.pricing_is_active}
+        disabled={busy || changed} onCheckedChange={v => void patch({ is_active: v })} />Selling enabled</label>
+      <span className={small}>Type sync · <Freshness value={plan.synced_at} /></span>
+    </div>
+    <button className={link} type="button" aria-expanded={compare} onClick={() => setCompare(v => !v)}>
+      <ChevronDown size={15} className={compare ? "" : "-rotate-90"} />
+      {compare ? "Hide regional comparison" : "Compare stock and prices by region"}
+    </button>
+    {compare && <RegionalBreakdown typeId={plan.id} markup={markup} floor={floor} valid={valid} onInstances={onInstances}/>}
+    {plan.excluded && <p className="text-xs text-amber-300">This class is excluded from customer compute regardless of listing or selling settings.</p>}
+    {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
+  </div>;
+}
+
+export default function PlansTab({ initial, onInstances }: Props) {
+  const [region, setRegion] = useState(initial.region ?? "");
+  const [gen, setGen] = useState(initial.generation ?? "");
+  const [family, setFamily] = useState(initial.family ?? "");
+  const [filter, setFilter] = useState<StockFilter>(initial.stock ?? "all");
+  const [search, setSearch] = useState(initial.search ?? "");
+  const [listedOnly, setListedOnly] = useState(initial.listedOnly ?? false);
+  const [expanded, setExpanded] = useState("");
+  const { data, error, reload } = useRead<PlansResponse>("plans" + (region ? "?region=" + encodeURIComponent(region) : ""));
+  const plans = data?.plans ?? [];
+  const selected = data?.regions.find(r => r.id === region);
+  const generations = [...new Set(plans.map(p => p.generation))].sort((a,b) => a.localeCompare(b,"en",{numeric:true}));
+  const families = [...new Set(plans.map(p => p.family))].sort();
+  const needle = search.trim().toLowerCase();
+  const visible = plans.filter(p => (!listedOnly || (p.type_is_active && p.pricing_is_active && !p.excluded)) && (!gen || p.generation === gen) && (!family || p.family === family) &&
+      (filter === "all" || p.stock[filter] > 0) &&
+      [p.label, p.id, p.class, p.family].some(t => t.toLowerCase().includes(needle)))
+    .sort((a,b) => a.family.localeCompare(b.family) || a.memory_mb - b.memory_mb || a.vcpus - b.vcpus || a.id.localeCompare(b.id));
+  function clear() { setListedOnly(false); setExpanded(""); setRegion(""); setGen(""); setFamily(""); setFilter("all"); setSearch(""); }
+
+  return <div className="space-y-4">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h2 className="font-heading text-base font-semibold">Plan catalog</h2>
+        <p className={small}>Select a region to see exact stock and its list rates. Expand a type to preview markup or change visibility.</p>
+      </div>
+      <Refresh onClick={reload}/>
+    </div>
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[1.2fr_1.3fr_1fr_0.75fr_1fr]">
+      <Filter label="Find a type"><input className={control} placeholder="Label or type ID" type="search" value={search}
+        onChange={e => setSearch(e.target.value)}/></Filter>
+      <Filter label="Region"><select className={control} value={region} onChange={e => { setRegion(e.target.value); setExpanded(""); }}>
+        <option value="">All compute regions</option>
+        {region && !selected && <option value={region}>{region}</option>}
+        {data?.regions.map(r => <option key={r.id} value={r.id}>{r.label} · {r.id}{!r.is_active && " (off)"}</option>)}
+      </select></Filter>
+      <Filter label="Family"><select className={control} value={family} onChange={e => setFamily(e.target.value)}>
+        <option value="">All families</option>
+        {[...new Set([...families, ...(family ? [family] : [])])].map(item => <option key={item}>{item}</option>)}
+      </select></Filter>
+      <Filter label="Generation"><select className={control} value={gen} onChange={e => setGen(e.target.value)}>
+        <option value="">All</option>
+        {[...new Set([...generations, ...(gen ? [gen] : [])])].map(item => <option key={item}>{item}</option>)}
+      </select></Filter>
+      <Filter label="Stock"><select className={control} value={filter} onChange={e => setFilter(e.target.value as StockFilter)}>
+        <option value="all">All states</option>
+        {stockKeys.map(key => <option value={key} key={key}>{STOCK_LABELS[key]}</option>)}
+      </select></Filter>
+    </div>
+    <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+      <div>{data && <><strong className="tabular-nums">{visible.length} of {plans.length}</strong> types · {region ? selected?.label :
+        `${data.regions.length} compute regions including disabled locations`}</>}</div>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={listedOnly} onChange={e => setListedOnly(e.target.checked)} />Listed CPU types with sales on</label>
+      <button type="button" className={link} onClick={clear}>Reset filters</button>
+    </div>
+    {selected && (!selected.is_active || selected.status !== "ok") &&
+      <p className="text-sm text-amber-300">{selected.label} · {selected.is_active ? "Enabled" : "Disabled"} · provider status {selected.status || "unknown"}. Stock is shown independently.</p>}
+    {!data ? <ReadState name="plans" error={error} retry={reload} /> : <>
+      <p className={small}>
+        {!region && "Rates shown are base prices. A stock filter matches at least one region. "}
+        Unknown means no usable report. Stale checks predate the catalog refresh or exceed {MAX_AGE_HOURS} hours.
+      </p>
+      <div className={panel}>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[820px] text-left text-sm">
+            <thead className={thead}><tr><th>Type and family</th><th>Resources</th><th>Provider stock</th>
+              <th>List per hour</th><th>Resale estimate</th><th>Visibility</th></tr></thead>
+            <tbody>{visible.map(plan => {
+              const open = expanded === plan.id;
+              const state = plan.excluded ? "Excluded" : !plan.type_is_active ? "Unlisted" :
+                !plan.pricing_is_active ? "Sales off" : "Enabled";
+              return <Fragment key={plan.id}>
+                <tr className={row}>
+                  <td className={cell}>
+                    <button className="flex items-center gap-2 text-left hover:text-[#86b6ef]" type="button"
+                      aria-expanded={open} onClick={() => setExpanded(open ? "" : plan.id)}>
+                      <ChevronDown size={15} className={open ? "" : "-rotate-90"} />
+                      <span><span className="block font-medium">{plan.label}</span>
+                        <span className={small + " block font-mono"}>{plan.id}</span>
+                        <span className={small}>{plan.generation} · {plan.family}</span></span>
+                    </button>
+                  </td>
+                  <td className={cell + " whitespace-nowrap tabular-nums"}>
+                    {plan.vcpus} vCPU · {sizes(plan.memory_mb)} RAM
+                    <div className={small}>{sizes(plan.disk_mb)} disk · {plan.transfer_gb} GB transfer</div>
+                  </td>
+                  <td className={cell + " max-w-48"}>
+                    <StockCounts counts={plan.stock}/>
+                    {region && <div className={small}>{at(plan.checked_at)}</div>}
+                  </td>
+                  <td className={cell + " whitespace-nowrap tabular-nums"}>
+                    {rate(plan.hourly_usd)}{plan.regional_compute && <span className="ml-1 text-xs text-sky-300">Regional</span>}
+                    <div className={small}>Backup {rate(plan.backups_hourly_usd)}{plan.regional_backup && " · regional"}</div>
+                  </td>
+                  <td className={cell + " whitespace-nowrap tabular-nums"}>
+                    {rate(plan.resale_hourly_usd)}/h
+                    <div className={small}>{monthly(plan.resale_monthly_usd)}/mo · {plan.markup_pct}×</div>
+                  </td>
+                  <td className={cell}><span className={state === "Enabled" ? "text-emerald-300" : "text-muted-foreground"}>{state}</span>
+                    {isStale(plan.synced_at) && <div className="text-xs text-amber-300">Stale rates</div>}
+                    {!plan.has_pricing && <div className="text-xs text-amber-300">Default rules</div>}
+                  </td>
+                </tr>
+                {open && <tr><td colSpan={6}><PricingEditor plan={plan} region={region} saved={reload} onInstances={onInstances}/></td></tr>}
+              </Fragment>;
+            })}</tbody>
+          </table>
+        </div>
+        {!visible.length && <p className="p-6 text-sm text-muted-foreground">{plans.length ? "No types match these filters." : "No types synced. Run a sync from Overview."}</p>}
+      </div>
+    </>}
+  </div>;
 }

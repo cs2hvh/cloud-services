@@ -1,372 +1,142 @@
 "use client";
 
-// Linode admin — Overview: integration status (token probe + catalog counts +
-// last sync), manual Sync Now, the deploy kill-switch and the compute-provider
-// routing select. Reads /status, syncs via /sync, writes /settings.
-
-import { useCallback, useEffect, useState } from "react";
-import {
-    AlertTriangle,
-    CheckCircle2,
-    Globe2,
-    HardDrive,
-    Loader2,
-    RefreshCw,
-    Tag,
-    Wallet,
-} from "lucide-react";
+import { useState } from "react";
+import { AlertTriangle, ArrowUpRight, CheckCircle2, Globe2, HardDrive, Loader2, RefreshCw, Tag, Wallet } from "lucide-react";
 import { toast } from "sonner";
-
+import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useConfirm } from "@/components/ui/confirm";
+import { StatCard } from "@admin/components/stat-card";
+import { type Counts, type PlanFilter, MAX_AGE_HOURS, stockKeys, STOCK_LABELS, total } from "./catalog";
+import { control, Freshness, link, panel, ReadState, Refresh, request, small, useRead } from "./common";
 
-const MONO = "font-[var(--font-geist-mono),ui-monospace,monospace]";
+type Provider = "linode" | "proxmox";
+type Status = {
+  token: { valid: boolean; restricted?: boolean };
+  catalog: {
+    regions: number; enabledRegions: number; types: number; listedTypes: number;
+    images: number; pricingRows: number; lastSyncedAt: string | null; coverage: Counts;
+  };
+  settings: { linodeDeployEnabled: boolean; computeProvider: Provider };
+};
+type Props = {
+  onPlans: (filter: PlanFilter) => void;
+  onTab: (tab: "regions" | "images") => void;
+};
+type Sync = { skipped?: boolean; summary?: {
+  regions: number; types: number; availabilityPairs: number; backupOverrides: number; availabilityFailures: string[];
+} };
 
-interface Status {
-    ok: boolean;
-    token: {
-        valid: boolean;
-        accountEmail?: string;
-        username?: string;
-        restricted?: boolean;
-        error?: string;
-    };
-    catalog: {
-        regions: number;
-        types: number;
-        images: number;
-        pricingRows: number;
-        lastSyncedAt: string | null;
-    };
-    settings: { linodeDeployEnabled: boolean; computeProvider: "linode" | "proxmox" };
-}
+export default function OverviewTab({ onPlans, onTab }: Props) {
+  const confirm = useConfirm();
+  const [busy, setBusy] = useState(false);
+  const [warning, setWarning] = useState("");
+  const { data, reload, error } = useRead<Status>("status");
+  if (!data) return <ReadState name="provider status" error={error} retry={reload}/>;
+  const { token, catalog, settings } = data;
+  const counts = catalog.coverage;
 
-interface SyncSummary {
-    regions: number;
-    types: number;
-    images: number;
-    availabilityPairs: number;
-    newPricingRows: number;
-    durationMs: number;
-}
+  async function sync() {
+    setBusy(true);
+    setWarning("");
+    try {
+      const result = await request<Sync>("sync", { method: "POST" });
+      const summary = result.summary;
+      if (result.skipped) toast.info("A catalog sync is already running. Refresh when it finishes.");
+      else if (summary) {
+        if (summary.availabilityFailures?.length) setWarning("Stock reports unavailable for " + summary.availabilityFailures.join(", ") + ". Check the affected regions before enabling sales.");
+        else toast.success(`Synced ${summary.types} types, ${summary.regions} regions, ${summary.availabilityPairs} stock reports and ${summary.backupOverrides} backup overrides.`);
+        reload();
+      } else setWarning("Sync could not be verified. Refresh before retrying.");
+    } catch { setWarning("Sync failed. Check provider access, then refresh the catalog."); }
+    finally { setBusy(false); }
+  }
 
-function Stat({
-    icon: Icon,
-    label,
-    value,
-    tint,
-}: {
-    icon: typeof Tag;
-    label: string;
-    value: string;
-    tint: string;
-}) {
-    return (
-        <div className="border border-white/[0.08] bg-[#111216] px-5 py-4">
-            <div className="flex items-center gap-3">
-                <span
-                    className="inline-flex h-9 w-9 items-center justify-center rounded-lg"
-                    style={{ background: `${tint}22`, color: tint }}
-                >
-                    <Icon className="h-4 w-4" />
-                </span>
-                <div>
-                    <p className="text-[10px] font-semibold uppercase tracking-wider text-white/40">
-                        {label}
-                    </p>
-                    <p className="mt-0.5 text-xl font-semibold tabular-nums text-white">{value}</p>
-                </div>
-            </div>
+  async function change(patch: { linode_deploy_enabled: boolean } | { compute_provider: Provider }) {
+    const routing = "compute_provider" in patch;
+    const title = routing ? `Use ${patch.compute_provider} for new deployments?` :
+      patch.linode_deploy_enabled ? "Enable new Linode deployments?" : "Pause new Linode deployments?";
+    if (!await confirm({
+      title, description: "This changes provisioning for new customers and existing accounts. Existing VMs retain their current provider.",
+      confirmText: "Apply change", danger: routing ? patch.compute_provider === "proxmox" : !patch.linode_deploy_enabled,
+    })) return;
+    setBusy(true);
+    try {
+      const saved = await request<Status["settings"]>("settings", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
+      if (routing ? saved.computeProvider !== patch.compute_provider : saved.linodeDeployEnabled !== patch.linode_deploy_enabled) {
+        throw new Error("Unconfirmed");
+      }
+      toast.success("Deployment settings saved");
+      reload();
+    } catch { toast.error("Settings change unconfirmed. Refresh before retrying."); }
+    finally { setBusy(false); }
+  }
+
+  return <div className="space-y-5">
+    <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <StatCard icon={Globe2} label="Compute regions" value={catalog.enabledRegions} hint={`Enabled · ${catalog.regions} regions synced`}/>
+      <StatCard icon={Tag} label="Listed CPU types" value={catalog.listedTypes} hint={`Sales enabled · ${catalog.types} total types`}/>
+      <StatCard icon={HardDrive} label="Public images" value={catalog.images} hint="Includes inactive images"/>
+      <StatCard icon={Wallet} label="Pricing coverage" value={`${catalog.pricingRows} / ${catalog.types}`} hint="Types with pricing rules"/>
+    </div>
+    {warning && <p role="alert" className="rounded-lg border border-amber-500/25 bg-amber-400/5 p-3 text-sm text-amber-200">{warning}</p>}
+    <section className={panel + " p-5"}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="font-heading font-semibold">Regional stock coverage</h2>
+          <p className={small}>{total(counts).toLocaleString("en-US")} combinations of listed CPU types and compute regions, including disabled locations.</p>
         </div>
-    );
-}
+        <button className={link} onClick={() => onTab("regions")}>Compare regions <ArrowUpRight size={14}/></button>
+      </div>
+      <div className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-4">
+        {stockKeys.map(stock => <button type="button" key={stock} className="rounded-lg border border-border bg-background/40 p-3 text-left transition-colors hover:bg-muted"
+          onClick={() => onPlans({ listedOnly:true, stock })}>
+          <span className="flex items-center justify-between text-sm text-muted-foreground">{STOCK_LABELS[stock]}<ArrowUpRight size={13}/></span>
+          <span className={`mt-2 block text-xl font-semibold tabular-nums ${stock === "stale" && counts.stale ? "text-amber-300" : ""}`}>{counts[stock].toLocaleString("en-US")}</span>
+        </button>)}
+      </div>
+      <p className={small + " mt-3"}>Missing reports are unknown. Checks before the latest type or region sync, or older than {MAX_AGE_HOURS} hours, are stale. Select a count to see types with matching reports.</p>
+    </section>
 
-function formatWhen(iso: string | null): string {
-    if (!iso) return "never";
-    const date = new Date(iso);
-    if (Number.isNaN(date.getTime())) return "never";
-    return date.toLocaleString();
-}
-
-export default function OverviewTab() {
-    const confirm = useConfirm();
-    const [status, setStatus] = useState<Status | null>(null);
-    const [error, setError] = useState<string | null>(null);
-    const [syncing, setSyncing] = useState(false);
-    const [savingSetting, setSavingSetting] = useState(false);
-
-    const load = useCallback(async () => {
-        setError(null);
-        try {
-            const res = await fetch("/api/admin/linode/status", { cache: "no-store" });
-            const data = (await res.json().catch(() => null)) as Status | null;
-            if (!res.ok || !data?.ok) {
-                setError((data as { error?: string } | null)?.error ?? "Failed to load status");
-                return;
-            }
-            setStatus(data);
-        } catch {
-            setError("Failed to load status");
-        }
-    }, []);
-
-    useEffect(() => {
-        void load();
-    }, [load]);
-
-    const syncNow = async () => {
-        setSyncing(true);
-        try {
-            const res = await fetch("/api/admin/linode/sync", { method: "POST" });
-            const data = (await res.json().catch(() => null)) as {
-                ok?: boolean;
-                skipped?: boolean;
-                reason?: string;
-                summary?: SyncSummary;
-                error?: string;
-            } | null;
-            if (!res.ok || !data?.ok) {
-                toast.error(data?.error ?? "Sync failed");
-                return;
-            }
-            if (data.skipped) {
-                toast.info(data.reason ?? "Sync already in progress");
-                return;
-            }
-            const s = data.summary;
-            toast.success(
-                s
-                    ? `Synced ${s.regions} regions · ${s.types} types · ${s.images} images · ${s.availabilityPairs} availability pairs · ${s.newPricingRows} new pricing rows (${(s.durationMs / 1000).toFixed(1)}s)`
-                    : "Catalog synced"
-            );
-            void load();
-        } catch {
-            toast.error("Sync failed");
-        } finally {
-            setSyncing(false);
-        }
-    };
-
-    const patchSettings = async (patch: {
-        linode_deploy_enabled?: boolean;
-        compute_provider?: "linode" | "proxmox";
-    }): Promise<boolean> => {
-        setSavingSetting(true);
-        try {
-            const res = await fetch("/api/admin/linode/settings", {
-                method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(patch),
-            });
-            const data = (await res.json().catch(() => null)) as {
-                ok?: boolean;
-                error?: string;
-                linodeDeployEnabled?: boolean;
-                computeProvider?: "linode" | "proxmox";
-            } | null;
-            if (!res.ok || !data?.ok) {
-                toast.error(data?.error ?? "Failed to save settings");
-                return false;
-            }
-            setStatus((prev) =>
-                prev
-                    ? {
-                          ...prev,
-                          settings: {
-                              linodeDeployEnabled:
-                                  data.linodeDeployEnabled ?? prev.settings.linodeDeployEnabled,
-                              computeProvider:
-                                  data.computeProvider ?? prev.settings.computeProvider,
-                          },
-                      }
-                    : prev
-            );
-            return true;
-        } catch {
-            toast.error("Failed to save settings");
-            return false;
-        } finally {
-            setSavingSetting(false);
-        }
-    };
-
-    const toggleDeploys = async (enabled: boolean) => {
-        if (await patchSettings({ linode_deploy_enabled: enabled })) {
-            toast.success(enabled ? "Linode deploys enabled" : "Linode deploys disabled");
-        }
-    };
-
-    const changeProvider = async (provider: "linode" | "proxmox") => {
-        if (!status || provider === status.settings.computeProvider) return;
-        const ok = await confirm({
-            title: `Switch compute provider to ${provider}?`,
-            description:
-                "New server deploys will provision on the selected backend. Existing servers keep running on their own provider — only the create path changes.",
-            confirmText: `Switch to ${provider}`,
-            danger: provider === "proxmox",
-        });
-        if (!ok) return;
-        if (await patchSettings({ compute_provider: provider })) {
-            toast.success(`Compute provider set to ${provider}`);
-        }
-    };
-
-    if (error) {
-        return (
-            <div className="border border-red-500/20 bg-red-500/[0.06] px-5 py-8 text-center">
-                <AlertTriangle className="mx-auto h-5 w-5 text-red-400" />
-                <p className="mt-2 text-[13px] text-red-300">{error}</p>
-                <button
-                    onClick={() => void load()}
-                    className="mt-4 inline-flex h-8 items-center gap-2 border border-white/[0.1] bg-white/[0.03] px-3 text-[12px] text-white/70 hover:text-white"
-                >
-                    <RefreshCw className="h-3.5 w-3.5" /> Retry
-                </button>
-            </div>
-        );
-    }
-
-    if (!status) {
-        return (
-            <div className="space-y-6">
-                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                    {Array.from({ length: 4 }).map((_, i) => (
-                        <div
-                            key={i}
-                            className="h-[74px] animate-pulse border border-white/[0.08] bg-[#111216]"
-                        />
-                    ))}
-                </div>
-                <div className="grid gap-4 lg:grid-cols-2">
-                    <div className="h-48 animate-pulse border border-white/[0.08] bg-[#111216]" />
-                    <div className="h-48 animate-pulse border border-white/[0.08] bg-[#111216]" />
-                </div>
-            </div>
-        );
-    }
-
-    const { token, catalog, settings } = status;
-
-    return (
-        <div className="space-y-6">
-            {/* Catalog counts */}
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <Stat icon={Globe2} label="Regions" value={String(catalog.regions)} tint="#0095FF" />
-                <Stat icon={Tag} label="Types" value={String(catalog.types)} tint="#a78bfa" />
-                <Stat icon={HardDrive} label="Images" value={String(catalog.images)} tint="#4ade80" />
-                <Stat
-                    icon={Wallet}
-                    label="Pricing rows"
-                    value={String(catalog.pricingRows)}
-                    tint="#fbbf24"
-                />
-            </div>
-
-            <div className="grid gap-4 lg:grid-cols-2">
-                {/* Integration status */}
-                <div className="border border-white/[0.08] bg-[#111216] p-5">
-                    <div className="flex items-center justify-between">
-                        <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-white/40">
-                            Integration
-                        </p>
-                        <button
-                            onClick={() => void syncNow()}
-                            disabled={syncing}
-                            className="inline-flex h-8 items-center gap-2 bg-[#0095FF] px-3 text-[12px] font-medium text-white transition-colors hover:bg-[#0aa0ff] disabled:opacity-50"
-                        >
-                            {syncing ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                                <RefreshCw className="h-3.5 w-3.5" />
-                            )}
-                            Sync now
-                        </button>
-                    </div>
-
-                    <div className="mt-4 space-y-3 text-[13px]">
-                        <div className="flex items-center gap-2">
-                            {token.valid ? (
-                                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-                            ) : (
-                                <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
-                            )}
-                            <span className="text-white/80">
-                                {token.valid ? "API token valid" : "API token invalid"}
-                            </span>
-                            {token.valid && (token.accountEmail || token.username) && (
-                                <span className={`${MONO} text-[12px] text-white/45`}>
-                                    {token.accountEmail ?? token.username}
-                                    {token.restricted && " · restricted"}
-                                </span>
-                            )}
-                        </div>
-                        {!token.valid && token.error && (
-                            <p className="border border-red-500/20 bg-red-500/[0.06] px-3 py-2 text-[12.5px] text-red-300">
-                                {token.error}
-                            </p>
-                        )}
-                        <div className="flex items-center justify-between border-t border-white/[0.06] pt-3">
-                            <span className="text-white/50">Last catalog sync</span>
-                            <span className={`${MONO} text-[12px] text-white/70`}>
-                                {formatWhen(catalog.lastSyncedAt)}
-                            </span>
-                        </div>
-                    </div>
-                </div>
-
-                {/* Platform switches */}
-                <div className="border border-white/[0.08] bg-[#111216] p-5">
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-white/40">
-                        Platform switches
-                    </p>
-
-                    <div className="mt-4 flex items-center justify-between gap-4 border-b border-white/[0.06] pb-4">
-                        <div>
-                            <p className="text-[13.5px] font-medium text-white">Linode deploys</p>
-                            <p className="mt-0.5 text-[12.5px] leading-relaxed text-white/50">
-                                Kill-switch for NEW customer deploys. Existing instances keep
-                                running and stay manageable.
-                            </p>
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <span
-                                className={`text-[11px] font-semibold uppercase tracking-wider ${
-                                    settings.linodeDeployEnabled ? "text-emerald-400" : "text-red-400"
-                                }`}
-                            >
-                                {settings.linodeDeployEnabled ? "On" : "Off"}
-                            </span>
-                            <Switch
-                                checked={settings.linodeDeployEnabled}
-                                disabled={savingSetting}
-                                onCheckedChange={(v) => void toggleDeploys(v)}
-                                className="data-[state=checked]:bg-[#0095FF]"
-                            />
-                        </div>
-                    </div>
-
-                    <div className="mt-4 flex items-center justify-between gap-4">
-                        <div>
-                            <p className="text-[13.5px] font-medium text-white">Compute provider</p>
-                            <p className="mt-0.5 text-[12.5px] leading-relaxed text-white/50">
-                                Backend for NEW servers. Existing rows always dispatch on their own
-                                provider.
-                            </p>
-                        </div>
-                        <select
-                            value={settings.computeProvider}
-                            disabled={savingSetting}
-                            onChange={(e) =>
-                                void changeProvider(e.target.value as "linode" | "proxmox")
-                            }
-                            className={`h-9 border border-white/[0.1] bg-[#0d0e11] px-2 text-[13px] text-white focus:outline-none disabled:opacity-50 ${MONO}`}
-                        >
-                            <option value="linode">linode</option>
-                            <option value="proxmox">proxmox</option>
-                        </select>
-                    </div>
-                </div>
-            </div>
+    <div className="grid gap-4 xl:grid-cols-2">
+      <section className={panel + " space-y-4 p-5"}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-heading font-semibold">Provider connection</h2>
+          <Refresh onClick={reload} disabled={busy} />
         </div>
-    );
+        <p className="flex items-center gap-2 text-sm">
+          {token.valid ? <CheckCircle2 className="text-emerald-400" size={16}/> : <AlertTriangle className="text-amber-300" size={16}/>}
+          {token.valid ? "Profile check passed" : "Provider connection unverified"}{token.restricted && " · restricted profile"}
+        </p>
+        <div className="flex flex-wrap justify-between gap-2 border-t border-border pt-4 text-sm">
+          <span className="text-muted-foreground">Latest region sync</span>
+          <Freshness value={catalog.lastSyncedAt}/>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button disabled={busy} size="sm" onClick={() => void sync()}>
+            {busy ? <Loader2 size={15} className="animate-spin"/> : <RefreshCw size={15}/>} Sync now
+          </Button>
+          <button onClick={() => onTab("images")} className={link}>Review images <ArrowUpRight size={14}/></button>
+        </div>
+      </section>
+      <section className={panel + " space-y-4 p-5"}>
+        <h2 className="font-heading font-semibold">New deployments</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div><p className="text-sm font-medium">Linode provisioning</p>
+            <p className={small}>Existing instances remain manageable.</p></div>
+          <label className="flex items-center gap-2 text-sm">
+            {settings.linodeDeployEnabled ? "Enabled" : "Paused"}
+            <Switch aria-label="Linode provisioning" checked={settings.linodeDeployEnabled} disabled={busy}
+              onCheckedChange={enabled => void change({ linode_deploy_enabled: enabled })}/>
+          </label>
+        </div>
+        <label className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4 text-sm font-medium">Compute provider
+          <select className={control} disabled={busy} value={settings.computeProvider}
+            onChange={e => void change({ compute_provider: e.target.value as Provider })}>
+            <option value="linode">Linode</option><option value="proxmox">Proxmox</option>
+          </select>
+        </label>
+      </section>
+    </div>
+  </div>;
 }

@@ -1,69 +1,47 @@
 "use client";
 
-// Unified Linode admin console — tabbed: Overview / Plans / Regions / Images /
-// Instances. Overview owns the integration status, catalog sync, deploy
-// kill-switch and provider routing; the other tabs manage the resold catalog
-// and inspect live instances. Mirrors game-admin-console.tsx.
-
 import { useState } from "react";
-import { BarChart3, Boxes, Globe2, HardDrive, Tag } from "lucide-react";
+import Link from "next/link";
+import { ArrowUpRight, BarChart3, Boxes, Globe2, HardDrive, Tag } from "lucide-react";
+import { PageHeader } from "@admin/components/page-header";
+import { link } from "./common";
+import type { InstanceFilter, PlanFilter } from "./catalog";
+import OverviewTab from "./overview-tab";
+import PlansTab from "./plans-tab";
+import RegionsTab from "./regions-tab";
+import ImagesTab from "./images-tab";
+import InstancesTab from "./instances-tab";
 
-import OverviewTab from "@admin/components/admin/linode/overview-tab";
-import PlansTab from "@admin/components/admin/linode/plans-tab";
-import RegionsTab from "@admin/components/admin/linode/regions-tab";
-import ImagesTab from "@admin/components/admin/linode/images-tab";
-import InstancesTab from "@admin/components/admin/linode/instances-tab";
-
-type Tab = "overview" | "plans" | "regions" | "images" | "instances";
-
-const TABS: { id: Tab; label: string; icon: typeof Tag }[] = [
-    { id: "overview", label: "Overview", icon: BarChart3 },
-    { id: "plans", label: "Plans", icon: Tag },
-    { id: "regions", label: "Regions", icon: Globe2 },
-    { id: "images", label: "Images", icon: HardDrive },
-    { id: "instances", label: "Instances", icon: Boxes },
-];
+const tabs = [
+  ["overview", "Overview", BarChart3], ["plans", "Plans", Tag], ["regions", "Regions", Globe2],
+  ["images", "Images", HardDrive], ["instances", "Instances", Boxes],
+] as const;
+type Tab = typeof tabs[number][0];
 
 export default function LinodeAdmin() {
-    const [tab, setTab] = useState<Tab>("overview");
+  const [tab, setTab] = useState<Tab>("overview");
+  const [plans, setPlans] = useState<PlanFilter>({});
+  const [instances, setInstances] = useState<InstanceFilter>({});
+  function showPlans(filter: PlanFilter) { setPlans(filter); setTab("plans"); }
+  function showInstances(filter: InstanceFilter) { setInstances(filter); setTab("instances"); }
 
-    return (
-        <div>
-            <div className="mb-6">
-                <h1 className="font-heading text-xl font-semibold tracking-tight">Linode Console</h1>
-                <p className="mt-1 text-sm text-muted-foreground">
-                    Resold compute catalog — sync status, plan pricing, regions, images and live
-                    instances.
-                </p>
-            </div>
-
-            <div className="mb-6 flex gap-1 overflow-x-auto border-b border-border">
-                {TABS.map((t) => {
-                    const Icon = t.icon;
-                    const active = tab === t.id;
-                    return (
-                        <button
-                            key={t.id}
-                            onClick={() => setTab(t.id)}
-                            className={`relative inline-flex items-center gap-2 whitespace-nowrap px-4 py-3 text-[13px] font-medium transition-colors ${
-                                active ? "text-foreground" : "text-muted-foreground hover:text-foreground"
-                            }`}
-                        >
-                            <Icon className="h-3.5 w-3.5" />
-                            {t.label}
-                            {active && (
-                                <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-[#3987e5]" />
-                            )}
-                        </button>
-                    );
-                })}
-            </div>
-
-            {tab === "overview" && <OverviewTab />}
-            {tab === "plans" && <PlansTab />}
-            {tab === "regions" && <RegionsTab />}
-            {tab === "images" && <ImagesTab />}
-            {tab === "instances" && <InstancesTab />}
-        </div>
-    );
+  return <div className="min-w-0">
+    <PageHeader title="Linode" description="Manage compute availability, resale pricing and deployment settings."
+      actions={<Link className={link} href="/servers">Server inventory <ArrowUpRight size={15}/></Link>} />
+    <nav aria-label="Linode administration" className="mb-6 flex gap-1 overflow-x-auto border-b border-border">
+      {tabs.map(([key, label, Icon]) => (
+        <button key={key} type="button" aria-current={tab === key ? "page" : undefined}
+          onClick={() => { if (key === "plans") setPlans({}); if (key === "instances") setInstances({}); setTab(key); }}
+          className={`flex shrink-0 items-center gap-2 border-b-2 px-4 py-3 text-sm font-medium transition-colors ${tab === key
+            ? "border-[#3987e5] text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+          <Icon size={15} />{label}
+        </button>
+      ))}
+    </nav>
+    {tab === "overview" && <OverviewTab onPlans={showPlans} onTab={setTab} />}
+    {tab === "plans" && <PlansTab initial={plans} onInstances={showInstances} />}
+    {tab === "regions" && <RegionsTab onPlans={showPlans} onInstances={showInstances} />}
+    {tab === "images" && <ImagesTab />}
+    {tab === "instances" && <InstancesTab initial={instances} onPlans={showPlans} />}
+  </div>;
 }

@@ -6,6 +6,20 @@ export const dynamic = "force-dynamic";
 
 const WEEKS = 12;
 
+async function fetchServers(db: Awaited<ReturnType<typeof createServiceClient>>) {
+  const rows: Array<{ provider: string | null; status: string | null; location: string | null;
+    plan_slug: string | null; billing_end: string | null; hourly_cost: number | null;
+    monthly_cost: number | null; created_at: string }> = [];
+  for (;;) {
+    const { data, count, error } = await db.from("servers")
+      .select("id,provider,status,location,plan_slug,hourly_cost,monthly_cost,billing_end,created_at", { count: "exact" })
+      .order("id").range(rows.length, rows.length + 499);
+    if (error || !data || count == null || (!data.length && rows.length < count)) throw new Error("Incomplete inventory");
+    rows.push(...data);
+    if (rows.length >= count) return rows;
+  }
+}
+
 /**
  * Fleet-level aggregates for the Servers overview: status/provider/region
  * breakdowns, weekly growth, revenue run-rate and Linode margin. One row
@@ -23,28 +37,15 @@ export async function GET() {
   try {
     const supabase = await createServiceClient();
 
-    const [{ data: servers, error }, { data: types }, { data: hosts }, { data: linodeRegions }] =
+    const [servers, { data: types }, { data: hosts }, { data: linodeRegions }] =
       await Promise.all([
-        supabase
-          .from("servers")
-          .select(
-            "id, provider, status, location, plan_slug, hourly_cost, monthly_cost, created_at, linode_id",
-          )
-          .limit(10000),
+        fetchServers(supabase),
         supabase.from("linode_types").select("id, hourly_usd"),
         supabase.from("proxmox_hosts").select("id, name, region, display_region"),
         supabase.from("linode_regions").select("id, label"),
       ]);
 
-    if (error) {
-      console.error("[Admin Servers] overview failed:", error.message);
-      return NextResponse.json(
-        { error: "Failed to load overview" },
-        { status: 500 },
-      );
-    }
-
-    const rows = servers ?? [];
+    const rows = servers;
     const listPrice = new Map(
       (types ?? []).map((t) => [`linode:${t.id}`, Number(t.hourly_usd) || 0]),
     );
@@ -82,7 +83,7 @@ export async function GET() {
       const region = regionLabel(s);
       byRegion[region] = (byRegion[region] || 0) + 1;
 
-      const billable = status !== "failed" && status !== "error";
+      const billable = !s.billing_end && ["active", "provisioning", "running", "stopped"].includes(status);
       if (billable) {
         // Older Proxmox rows only carry hourly_cost — fall back to hourly × 720.
         mrr += Number(s.monthly_cost) || (Number(s.hourly_cost) || 0) * 720;
@@ -160,7 +161,7 @@ export async function GET() {
       })),
       byRegion: topRegions.map(([region, count]) => ({ region, count })),
       createdSeries,
-    });
+    }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (err) {
     console.error("[Admin Servers] overview unexpected error:", err);
     return NextResponse.json(

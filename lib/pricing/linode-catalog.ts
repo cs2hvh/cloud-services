@@ -26,6 +26,7 @@ export interface LinodeCatalogRegion {
     country: string;
     capabilities: string[];
     status: string;
+    availabilityCheckedAt?: string | null;
 }
 
 export interface LinodeCatalogPlan {
@@ -39,7 +40,7 @@ export interface LinodeCatalogPlan {
     networkOutMbps: number;
     /** Linode list prices (base; region_prices may override per region). */
     listHourlyUSD: number;
-    listMonthlyUSD: number;
+    listMonthlyUSD: number | null;
     regionPrices: LinodeRegionPrice[];
     backupsHourlyUSD: number | null;
     backupsRegionPrices: LinodeRegionPrice[];
@@ -80,7 +81,13 @@ interface AvailabilityRow {
     region_id: string;
     type_id: string;
     available: boolean;
+    checked_at: string;
 }
+
+type RegionalQuote = LinodeRegionPrice & {
+    backups_hourly?: number;
+    backups_monthly?: number | null;
+};
 
 /**
  * Read the ENTIRE availability table in pages. PostgREST caps a single select
@@ -92,16 +99,22 @@ export async function selectAllAvailabilityRows(
 ): Promise<{ rows: AvailabilityRow[]; error: { message: string } | null }> {
     const PAGE = 1000;
     const rows: AvailabilityRow[] = [];
-    for (let from = 0; ; from += PAGE) {
-        const { data, error } = await supabase
+    for (let from = 0; ;) {
+        const { data, error, count } = await supabase
             .from("linode_region_availability")
-            .select("region_id, type_id, available")
+            .select("region_id, type_id, available, checked_at", { count: "exact" })
             .order("region_id")
             .order("type_id")
             .range(from, from + PAGE - 1);
         if (error) return { rows, error };
-        rows.push(...((data ?? []) as AvailabilityRow[]));
-        if ((data?.length ?? 0) < PAGE) break;
+        if (!data || (!data.length && count != null && from < count)) {
+            return { rows, error: { message: "Incomplete region availability response" } };
+        }
+        rows.push(...(data as AvailabilityRow[]));
+        // A deployment may cap pages below PAGE. Advance by what was read,
+        // not what we asked for, or the remaining regions will be skipped.
+        from += data.length;
+        if (count != null ? from >= count : data.length < PAGE) break;
     }
     return { rows, error: null };
 }
@@ -131,14 +144,22 @@ export async function getLinodeCatalog(supabase: SupabaseClient): Promise<Linode
         supabase.from("linode_pricing").select("type_id, markup_pct, floor_per_hour_usd, is_active"),
     ]);
 
-    const firstError =
-        regionsRes.error || typesRes.error || imagesRes.error || availRes.error || pricingRes.error;
+    const firstError = regionsRes.error || typesRes.error || imagesRes.error || pricingRes.error;
     if (firstError) {
         // Serve the stale snapshot on transient failure rather than blanking the
         // deploy page; with no snapshot (e.g. migrations not applied yet) fail
         // soft with an empty catalog — the deploy page shows "no regions" and
         // create validation rejects cleanly.
-        if (cache) return cache.value;
+        if (cache) {
+            // Cached prices can still render, but a failed read is not evidence
+            // that a capacity observation is current.
+            return {
+                ...cache.value,
+                regions: cache.value.regions.map(r => ({ ...r, availabilityCheckedAt: null })),
+                availability: new Map(),
+                regionsWithAvailabilityData: new Set(),
+            };
+        }
         console.warn(`[linode-catalog] query failed, serving empty catalog: ${firstError.message}`);
         return {
             regions: [],
@@ -169,13 +190,19 @@ export async function getLinodeCatalog(supabase: SupabaseClient): Promise<Linode
             country: r.country,
             capabilities: (r.capabilities as string[]) ?? [],
             status: r.status,
+            availabilityCheckedAt: null,
         }));
 
     const plans: LinodeCatalogPlan[] = (typesRes.data ?? [])
         .filter((t) => !EXCLUDED_LINODE_CLASSES.has(t.class))
         .map((t) => {
             const pricing = pricingByType.get(t.id);
-            const backupsRegionPrices: LinodeRegionPrice[] = [];
+            const prices = (t.region_prices as RegionalQuote[] | null) ?? [];
+            const backupsRegionPrices: LinodeRegionPrice[] = prices.flatMap(price =>
+                price.backups_hourly == null ? [] : [{
+                    id: price.id, hourly: price.backups_hourly, monthly: price.backups_monthly ?? null,
+                }]
+            );
             return {
                 id: t.id,
                 label: t.label,
@@ -186,8 +213,8 @@ export async function getLinodeCatalog(supabase: SupabaseClient): Promise<Linode
                 transferGB: t.transfer_gb,
                 networkOutMbps: t.network_out_mbps,
                 listHourlyUSD: Number(t.hourly_usd),
-                listMonthlyUSD: Number(t.monthly_usd),
-                regionPrices: (t.region_prices as LinodeRegionPrice[]) ?? [],
+                listMonthlyUSD: Number(t.monthly_usd) > 0 ? Number(t.monthly_usd) : null,
+                regionPrices: prices,
                 backupsHourlyUSD:
                     t.backups_hourly_usd === null ? null : Number(t.backups_hourly_usd),
                 backupsRegionPrices,
@@ -196,7 +223,7 @@ export async function getLinodeCatalog(supabase: SupabaseClient): Promise<Linode
                 pricingActive: pricing?.isActive ?? true,
             };
         })
-        .filter((p) => p.pricingActive);
+        .filter((p) => p.pricingActive && Number.isFinite(p.listHourlyUSD) && p.listHourlyUSD > 0);
 
     const images: LinodeCatalogImage[] = (imagesRes.data ?? []).map((i) => ({
         id: i.id,
@@ -208,8 +235,23 @@ export async function getLinodeCatalog(supabase: SupabaseClient): Promise<Linode
 
     const availability = new Map<string, boolean>();
     const regionsWithAvailabilityData = new Set<string>();
-    for (const a of availRes.rows) {
-        availability.set(`${a.region_id}:${a.type_id}`, Boolean(a.available));
+    const indexedRegions = new Map(regions.map(region => [region.id, region]));
+    const regionSync = new Map((regionsRes.data ?? []).map(row => [row.id, Date.parse(row.synced_at)]));
+    const activePlans = new Set(plans.map(plan => plan.id));
+    // A failed later page makes the entire matrix incomplete. Retain the
+    // freshly read catalogs and admin switches; expose no partial stock.
+    if (availRes.error) console.warn(`[linode-catalog] capacity is unconfirmed: ${availRes.error.message}`);
+    for (const a of availRes.error ? [] : availRes.rows) {
+        const region = indexedRegions.get(a.region_id);
+        if (!region || !activePlans.has(a.type_id) || typeof a.available !== "boolean") continue;
+        // If this region's capacity refresh failed, the previous pair rows
+        // stay in storage for diagnosis but are older than its catalog row.
+        const checked = Date.parse(a.checked_at);
+        if (!Number.isFinite(checked) || checked < (regionSync.get(a.region_id) ?? 0)) continue;
+        if (!region.availabilityCheckedAt || checked > Date.parse(region.availabilityCheckedAt)) {
+            region.availabilityCheckedAt = a.checked_at;
+        }
+        availability.set(`${a.region_id}:${a.type_id}`, a.available);
         regionsWithAvailabilityData.add(a.region_id);
     }
 
@@ -258,9 +300,11 @@ export function resolveLinodePlanPrice(
     const hourly = round(Math.max(listHourly * plan.markupPct, plan.floorPerHourUSD), 5);
     const monthly = round(hourly * HOURS_PER_MONTH, 2);
 
+    const regionalBackup = plan.backupsRegionPrices?.find(rp => rp.id === regionId);
+    const backupList = regionalBackup?.hourly ?? plan.backupsHourlyUSD;
     let backupsHourly: number | null = null;
-    if (plan.backupsHourlyUSD !== null) {
-        backupsHourly = round(plan.backupsHourlyUSD * plan.markupPct, 5);
+    if (backupList !== null && Number.isFinite(backupList) && backupList > 0) {
+        backupsHourly = round(backupList * plan.markupPct, 5);
     }
 
     return {
@@ -272,6 +316,33 @@ export function resolveLinodePlanPrice(
     };
 }
 
+export function planGeneration(typeId: string): string | null {
+    return /^g\d+(?=-)/i.exec(typeId)?.[0].toUpperCase() ?? null;
+}
+
+/** A missing observation is distinct from an explicit yes or no. */
+export function observedAvailability(
+    catalog: LinodeCatalog,
+    typeId: string,
+    regionId: string
+): boolean | undefined {
+    if (!catalog.regionsWithAvailabilityData.has(regionId)) return undefined;
+    return catalog.availability.get(`${regionId}:${typeId}`);
+}
+
+export function capacityByRegion(catalog: LinodeCatalog): Record<string, Record<string, boolean>> {
+    const matrix: Record<string, Record<string, boolean>> = {};
+    for (const region of catalog.regions) {
+        const pairs: Record<string, boolean> = {};
+        for (const plan of catalog.plans) {
+            const observed = observedAvailability(catalog, plan.id, region.id);
+            if (observed !== undefined) pairs[plan.id] = observed;
+        }
+        matrix[region.id] = pairs;
+    }
+    return matrix;
+}
+
 export function isTypeAvailableInRegion(
     catalog: LinodeCatalog,
     typeId: string,
@@ -280,9 +351,7 @@ export function isTypeAvailableInRegion(
     // No availability data for the whole region means UNKNOWN, not sold out —
     // fail open (Linode itself still rejects a truly unavailable deploy, which
     // the create path maps to a clean 409). An explicit false stays closed.
-    if (!catalog.regionsWithAvailabilityData.has(regionId)) return true;
-    const flag = catalog.availability.get(`${regionId}:${typeId}`);
-    return flag !== false;
+    return observedAvailability(catalog, typeId, regionId) !== false;
 }
 
 export function findLinodePlan(catalog: LinodeCatalog, typeId: string): LinodeCatalogPlan | null {

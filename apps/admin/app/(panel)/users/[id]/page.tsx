@@ -10,10 +10,13 @@ import { StatCard } from "@admin/components/stat-card";
 import {
   Panel,
   StatusChip,
+  Unavailable,
   Table,
   money,
 } from "@admin/components/deploy/bits";
-import { Wallet, ReceiptText, Boxes } from "lucide-react";
+import { Wallet, ReceiptText, Boxes, ArrowUpRight, Server } from "lucide-react";
+import { StatusBadge } from "@admin/components/servers/status-badge";
+import { ownedVms, vmSummary, machineLink, fleetFor } from "@admin/app/api/admin/users/owned-vms";
 
 export const dynamic = "force-dynamic";
 
@@ -44,10 +47,10 @@ export default async function UserBillingPage({
   const billing = supabase.schema("billing");
   const paas = supabase.schema("paas");
 
-  const [{ data: au }, profileRes, creditRes, txRes, chargeRes, teamRes] =
+  const [auth, profileRes, creditRes, txRes, chargeRes, teamRes, fleet] =
     await Promise.all([
-      supabase.auth.admin.getUserById(id),
-      supabase.from("user_profiles").select("username, display_name, roles, suspend").eq("id", id).limit(1),
+      supabase.auth.admin.getUserById(id).catch(() => null),
+      supabase.from("user_profiles").select("username, display_name, roles, suspend, created_at, two_factor_enabled").eq("id", id).limit(1),
       billing.from("user_credits").select("credit_balance, created_at").eq("user_id", id).limit(1),
       // account_ledger, NOT transactions: charge_service_hour deducts the
       // balance without writing a transaction row, so raw transactions show
@@ -65,10 +68,18 @@ export default async function UserBillingPage({
         .order("period_start", { ascending: false })
         .limit(48),
       paas.from("teams").select("id, slug").eq("created_by", id),
+      ownedVms(supabase, id),
     ]);
 
-  const email = au?.user?.email ?? null;
+  const summary = vmSummary(fleet);
+  const email = auth?.data.user?.email ?? null;
   const profile = profileRes.data?.[0];
+  if (!profile && !email && (profileRes.error || !auth || auth.error)) {
+    return <div className="space-y-4">
+      <Unavailable error="Could not verify the customer profile. Refresh this page to retry." />
+      <Link href="/users" prefetch={false} className="text-sm underline">Return to users</Link>
+    </div>;
+  }
   if (!email && !profile) {
     notFound();
   }
@@ -82,49 +93,98 @@ export default async function UserBillingPage({
     admin,
     serviceType: "billing",
     subjectId: id,
-    subjectName: email ?? profile?.username ?? id,
-    viewed: "user billing: balance, transactions, v2 charges",
+    subjectName: profile?.username ?? id,
+    viewed: "Account, VM inventory and rates, balance, ledger and deployment charges",
   });
 
   return (
     <div>
       <PageHeader
         title={profile?.display_name || profile?.username || email || id}
-        description={`${email ?? "no auth row"} · roles ${profile?.roles?.join(", ") ?? "—"}${profile?.suspend ? " · SUSPENDED" : ""}`}
+        description={[profile?.username ? "@" + profile.username : null, email || "Email unavailable"].filter(Boolean).join(" · ")}
         actions={
-          <Link href="/users" className="text-xs text-muted-foreground underline">
+          <Link href="/users" prefetch={false} className="text-xs text-muted-foreground underline">
             ← users
           </Link>
         }
       />
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card p-4 text-xs">
+        <code className="break-all text-muted-foreground">{id}</code>
+        {profile ? <>
+          <StatusChip status={profile.suspend ? "suspended" : "active"} />
+          <span className="capitalize">{profile.roles?.join(", ") || "No roles"}</span>
+          <span>2FA {profile.two_factor_enabled == null ? "unknown" : profile.two_factor_enabled ? "on" : "off"}</span>
+          {profile.created_at && <span className="text-muted-foreground">Joined {profile.created_at.slice(0, 10)}</span>}
+        </> : <span className="text-amber-300">Profile unavailable</span>}
+        {auth?.data.user?.last_sign_in_at && <span className="text-muted-foreground">Last sign-in {auth.data.user.last_sign_in_at.slice(0, 16).replace("T", " ")} UTC</span>}
+      </div>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard label="Virtual machines" value={summary?.count ?? "—"} icon={Server}
+          hint={<Link prefetch={false} href={fleetFor(id)} className="text-sky-400 hover:underline">Open owner fleet</Link>} />
         <StatCard
           label="Wallet balance"
-          value={balance === undefined ? "no wallet" : money(Number(balance))}
+          value={creditRes.error ? "Unavailable" : balance == null ? "No wallet" : money(Number(balance), 4)}
           icon={Wallet}
           tone={balance !== undefined && Number(balance) < 0 ? "critical" : undefined}
         />
         <StatCard
           label="Ledger entries"
-          value={`${transactions.length}${transactions.length === 50 ? "+" : ""}`}
-          hint="usage rolled up per day, not per charge"
+          value={txRes.error ? "—" : `${transactions.length}${transactions.length === 50 ? "+" : ""}`}
+          hint="Usage grouped by service and day"
           icon={ReceiptText}
         />
         <StatCard
-          label="Deploy v2 spend"
-          value={money(v2Total, 4)}
-          hint={`${v2Charges.length}${v2Charges.length === 48 ? "+" : ""} billed hour(s)`}
+          label="Recent app charges"
+          value={chargeRes.error ? "—" : money(v2Total, 4)}
+          hint={chargeRes.error ? "Unavailable" : `${v2Charges.length}${v2Charges.length === 48 ? "+" : ""} billed hour(s)`}
           icon={Boxes}
         />
       </div>
 
       <div className="mt-6 space-y-6">
+        <Panel title="Virtual machines"
+            subtitle="Current configurations and quoted rates. Stopped machines can still incur charges.">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-muted-foreground">
+              {summary ? `${summary.count} assigned · ${summary.hourly == null ? "Combined rate unavailable" : money(summary.hourly, 5) + "/hr for running, stopped and provisioning VMs"}`
+                : "VM inventory unavailable"}
+            </p>
+            <Link prefetch={false} href={fleetFor(id)} className="inline-flex items-center gap-1 text-xs font-medium text-sky-400 hover:underline">
+              View owner fleet <ArrowUpRight className="size-3.5" />
+            </Link>
+          </div>
+          {!fleet ? <Unavailable error="Could not read the server inventory. Refresh this page or open the owner fleet." />
+            : !fleet.count ? <p className="text-sm text-muted-foreground">No virtual machines assigned.</p> : (
+              <>
+                <Table head={["Virtual machine", "Status", "Region", "Capacity", "Rate"]}>
+                  {fleet.machines.map(machine => (
+                    <tr key={machine.id} className="border-t border-border/60 hover:bg-muted/30">
+                      <td className="py-3 pr-4">
+                        <Link href={machineLink(machine.id)} prefetch={false}
+                          className="inline-flex items-center gap-1 text-sm font-medium text-sky-400 hover:underline">
+                          {machine.name || `VM #${machine.id}`} <ArrowUpRight className="size-3.5" />
+                        </Link>
+                        <div className="mt-1 text-muted-foreground">#{machine.id} · {machine.os || "Unknown OS"}</div>
+                      </td>
+                      <td className="pr-4"><StatusBadge status={machine.status} /></td>
+                      <td className="pr-4 whitespace-nowrap">{machine.region || "Unavailable"}</td>
+                      <td className="pr-4 whitespace-nowrap">{machine.cpu_cores ?? "—"} vCPU · {machine.memory_mb ? machine.memory_mb / 1024 + " GB" : "—"}</td>
+                      <td className="font-mono tabular-nums whitespace-nowrap">{machine.hourly_cost === null ? "Unavailable" : `${money(machine.hourly_cost, 5)}/hr`}</td>
+                    </tr>
+                  ))}
+                </Table>
+                {fleet.count > fleet.machines.length && <p className="mt-3 text-xs text-muted-foreground">
+                  Showing the newest {fleet.machines.length} machines. Open the owner fleet for the complete list.
+                </p>}
+              </>
+            )}
+        </Panel>
         <Panel
           title="Account ledger"
-          subtitle="billing.account_ledger — top-ups AND usage (rolled up per service per day, not per hour; hour-level rows live in service_charges); Stripe references omitted"
+          subtitle="Latest 50 entries, including payments and usage grouped by service and UTC day"
         >
-          {transactions.length > 0 ? (
+          {txRes.error ? <Unavailable error="Could not load the account ledger." /> : transactions.length > 0 ? (
             <Table head={["when", "type", "status", "amount", "balance after", "description"]}>
               {transactions.map((t, i) => (
                 <tr key={`${t.created_at}-${i}`} className="border-t border-border/60">
@@ -154,18 +214,16 @@ export default async function UserBillingPage({
             </Table>
           ) : (
             <p className="text-xs text-muted-foreground">
-              No ledger rows. Pre-relaunch history lives in the billing
-              archive, and some 2025 promocode credits predate the ledger
-              entirely — absence here is not proof nothing happened.
+              No entries in the current ledger. Older activity may be archived.
             </p>
           )}
         </Panel>
 
         <Panel
-          title="Deploy v2 charges"
-          subtitle={`paas.project_charges for this user · teams: ${(teamRes.data ?? []).map((t) => t.slug).join(", ") || "none"}`}
+          title="App deployment charges"
+          subtitle={teamRes.error ? 'Team lookup unavailable' : `Latest 48 billed hours · Teams ${ (teamRes.data ?? []).map(t => t.slug).join(', ') || 'none'}`}
         >
-          {v2Charges.length > 0 ? (
+          {chargeRes.error ? <Unavailable error="Could not load deployment charges." /> : v2Charges.length > 0 ? (
             <Table head={["period", "project", "tier", "amount"]}>
               {v2Charges.map((c, i) => (
                 <tr key={`${c.period_start}-${i}`} className="border-t border-border/60">
@@ -177,7 +235,7 @@ export default async function UserBillingPage({
               ))}
             </Table>
           ) : (
-            <p className="text-xs text-muted-foreground">No v2 billed hours.</p>
+            <p className="text-xs text-muted-foreground">No billed deployment hours.</p>
           )}
         </Panel>
       </div>

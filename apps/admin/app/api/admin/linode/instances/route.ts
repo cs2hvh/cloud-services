@@ -1,68 +1,52 @@
-// Admin: Linode-backed servers — every servers row with provider='linode',
-// joined (in JS — plan_slug is 'linode:<type>') with the type's current list
-// price so the UI can show per-instance margin. Read-only.
-//
-// GET → { ok, instances: [...], total }
-
 import { requireAdmin } from "@/lib/supabase/auth";
 import { createServiceClient } from "@/lib/supabase/server";
+import { instanceView, privateHeaders, type RateRow } from "../catalog";
 
 export const dynamic = "force-dynamic";
+const PAGE = 25;
 
-const PLAN_PREFIX = "linode:";
+export async function GET(request: Request) {
+  const admin = await requireAdmin();
+  if (!admin.ok) return Response.json({ ok: false, error: "Forbidden" }, { status: 403 });
+  const query = new URL(request.url).searchParams;
+  const page = Number(query.get("page") ?? "1");
+  const region = query.get("region") || "";
+  const type = query.get("type") || "";
+  const search = (query.get("search") ?? "").trim();
+  if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(page * PAGE) ||
+      ![region, type].every(value => /^[a-z0-9_-]{0,80}$/i.test(value)) ||
+      !/^[a-z0-9@.+_ -]{0,128}$/i.test(search)) {
+    return Response.json({ ok: false, error: "Invalid inventory filter." }, { status: 400 });
+  }
 
-function typeIdFromPlanSlug(planSlug: string | null): string | null {
-    if (!planSlug) return null;
-    return planSlug.startsWith(PLAN_PREFIX) ? planSlug.slice(PLAN_PREFIX.length) : planSlug;
-}
-
-export async function GET() {
-    const admin = await requireAdmin();
-    if (!admin.ok) {
-        return Response.json({ ok: false, error: "Forbidden" }, { status: 403 });
+  try {
+    const db = await createServiceClient();
+    let rows = db.from("servers").select(
+      "id,name,owner_email,owner_id,linode_id,location,plan_slug,status,hourly_cost,backups_enabled:details->linode->backups_enabled",
+      { count: "exact" },
+    ).eq("provider","linode").is("billing_end",null);
+    if (region) rows = rows.eq("location",region);
+    if (type) rows = rows.in("plan_slug",[type, `linode:${type}`]);
+    if (search) {
+      const value = search.replaceAll("_","\\_");
+      const clauses = [`name.ilike.%${value}%`, `owner_email.ilike.%${value}%`];
+      if (/^\d+$/.test(search) && Number.isSafeInteger(Number(search))) {
+        clauses.push(`id.eq.${Number(search)}`, `linode_id.eq.${Number(search)}`);
+      }
+      rows = rows.or(clauses.join(","));
     }
-
-    const supabase = await createServiceClient();
-    const [serversRes, typesRes] = await Promise.all([
-        supabase
-            .from("servers")
-            .select(
-                "id, name, owner_email, linode_id, location, plan_slug, status, hourly_cost, created_at"
-            )
-            .eq("provider", "linode")
-            .order("created_at", { ascending: false }),
-        supabase.from("linode_types").select("id, label, hourly_usd"),
-    ]);
-
-    if (serversRes.error) {
-        return Response.json({ ok: false, error: serversRes.error.message }, { status: 500 });
-    }
-
-    const typeById = new Map(
-        (typesRes.data ?? []).map((t) => [
-            t.id as string,
-            { label: t.label as string, hourly_usd: Number(t.hourly_usd) },
-        ])
-    );
-
-    const instances = (serversRes.data ?? []).map((s) => {
-        const typeId = typeIdFromPlanSlug((s.plan_slug as string | null) ?? null);
-        const type = typeId ? typeById.get(typeId) : undefined;
-        return {
-            id: s.id as number,
-            name: s.name as string,
-            owner_email: (s.owner_email as string | null) ?? null,
-            linode_id: (s.linode_id as number | null) ?? null,
-            location: (s.location as string | null) ?? null,
-            plan_slug: (s.plan_slug as string | null) ?? null,
-            type_id: typeId,
-            type_label: type?.label ?? null,
-            status: (s.status as string | null) ?? null,
-            hourly_cost: s.hourly_cost === null ? null : Number(s.hourly_cost),
-            linode_hourly_usd: type?.hourly_usd ?? null,
-            created_at: (s.created_at as string) ?? null,
-        };
-    });
-
-    return Response.json({ ok: true, instances, total: instances.length });
+    const { data, count, error } = await rows.order("created_at", { ascending:false }).order("id")
+      .range((page - 1) * PAGE, page * PAGE - 1);
+    if (error || !data || count == null) throw new Error("Incomplete inventory");
+    const ids = [...new Set(data.map(r => String(r.plan_slug || "").replace(/^linode:/, "")).filter(Boolean))];
+    const catalog = ids.length ? await db.from("linode_types")
+      .select("id,hourly_usd,backups_hourly_usd,region_prices,synced_at").in("id", ids) : { data: [], error: null };
+    if (catalog.error || !catalog.data) throw new Error("Incomplete rates");
+    const rates = new Map<string, RateRow>(catalog.data.map(p => [p.id, p]));
+    const instances = data.map(row => instanceView(row, rates));
+    return Response.json({ ok: true, instances, total: count, page, page_size: PAGE }, { headers: privateHeaders });
+  } catch {
+    return Response.json({ ok: false, error: "Could not verify the instance inventory and regional rates." },
+      { status: 503, headers: privateHeaders });
+  }
 }

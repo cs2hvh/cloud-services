@@ -50,7 +50,7 @@ export async function POST(
   return withAdminVmLease(supabase, serverId, "power", async (defer) => {
     const { data: server, error: serverErr } = await supabase
       .from("servers")
-      .select("id, name, vmid, node, location, provider, linode_id, status, owner_email")
+      .select("id, name, vmid, node, location, provider, linode_id, status, owner_email, owner_id")
       .eq("id", serverId)
       .maybeSingle();
 
@@ -62,6 +62,13 @@ export async function POST(
       return NextResponse.json({ error: "Server not found" }, { status: 404 });
     }
 
+    const expected = request.headers.get("x-vm-target");
+    if (expected && expected !== encodeURIComponent(JSON.stringify([serverId, server.name, server.owner_id, server.status]))) {
+      return NextResponse.json({ error: "Server details changed. Refresh before sending a command." }, { status: 409 });
+    }
+    if (server.status !== (action === "start" ? "stopped" : "running")) {
+      return NextResponse.json({ error: "The server is not in the required power state." }, { status: 409 });
+    }
     const audit = async (ok: boolean, detail?: string) => {
       try {
         await AuditLogService.create({
