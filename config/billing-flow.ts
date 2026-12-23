@@ -199,9 +199,17 @@ const roundCurrency = (n: number): number => Math.round(n * 1e6) / 1e6;
 
 export type ServiceType = PostProvisionBillingArgs["serviceType"];
 
+// Optional durable one-hour compute reservation. The associated RPC records
+// the amount and makes its release idempotent. Other services are unchanged.
+export interface ProvisionHold {
+  reserve(amount: number): Promise<"held" | "insufficient" | "duplicate">;
+  finish(outcome: "completed" | "failed" | "review"): Promise<void>;
+}
+
 export interface ProvisionReservation {
   userId: string;
   reserved: number;
+  hold?: ProvisionHold;
 }
 
 // Atomic concurrency gate: silently hold (setup + 1h) before provisioning.
@@ -210,10 +218,26 @@ export async function reserveProvision(params: {
   userId: string;
   initialCost: number;
   hourlyRate: number;
-}): Promise<{ ok: boolean; balance?: number; reservation: ProvisionReservation }> {
+  hold?: ProvisionHold;
+}): Promise<{ ok: boolean; reason?: "duplicate" | "unavailable"; balance?: number; reservation: ProvisionReservation }> {
   const reserved = roundCurrency(
     Math.max(params.initialCost, 0) + Math.max(params.hourlyRate, 0) * RESERVE_HOURS
   );
+  if (params.hold) {
+    const empty = { userId: params.userId, reserved: 0 };
+    if (params.initialCost !== 0 || !Number.isFinite(reserved) || reserved <= 0) {
+      return { ok: false, reason: "unavailable", reservation: empty };
+    }
+    try {
+      const result = await params.hold.reserve(reserved);
+      if (result === "held") return { ok: true, reservation: { userId: params.userId, reserved, hold: params.hold } };
+      if (result === "insufficient") return { ok: false, reservation: empty };
+      return { ok: false, reason: "duplicate", reservation: empty };
+    } catch {
+      // An interrupted RPC may have committed. Never debit using a fallback.
+      return { ok: false, reason: "unavailable", reservation: empty };
+    }
+  }
   if (reserved <= 0) {
     return { ok: true, reservation: { userId: params.userId, reserved: 0 } };
   }
@@ -229,11 +253,13 @@ export async function reserveProvision(params: {
 // Refund a reservation that was never settled (provisioning failed/aborted).
 // Safe to call on the zero reservation (no-op). Must never throw.
 export async function releaseProvision(
-  reservation: ProvisionReservation | undefined
+  reservation: ProvisionReservation | undefined,
+  outcome: "failed" | "review" = "failed"
 ): Promise<void> {
   if (!reservation || reservation.reserved <= 0) return;
   try {
-    await Billing.topup(reservation.userId, reservation.reserved);
+    if (reservation.hold) await reservation.hold.finish(outcome);
+    else await Billing.topup(reservation.userId, reservation.reserved);
   } catch (error) {
     console.error(
       "[releaseProvision] CRITICAL: failed to refund unsettled reservation",
@@ -296,7 +322,8 @@ export async function settleProvision(params: {
   const hourHold = roundCurrency(Math.max(params.hourlyRate, 0) * RESERVE_HOURS);
   if (hourHold > 0) {
     try {
-      await Billing.topup(reservation.userId, hourHold);
+      if (reservation.hold) await reservation.hold.finish("completed");
+      else await Billing.topup(reservation.userId, hourHold);
     } catch (error) {
       console.error(
         "[settleProvision] failed to release transient hour-hold (customer over-held ~1h):",

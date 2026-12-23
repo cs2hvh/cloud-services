@@ -3,7 +3,7 @@
 // when platform_settings.compute_provider === 'linode'.
 //
 // Sequence (billing semantics identical to the Proxmox path):
-//   validate → reserveProvision (1h hold) → POST /linode/instances →
+//   validate → reserveProvision (journaled 1h hold) → POST /linode/instances →
 //   INSERT servers row (status=provisioning) → respond →
 //   after(): poll until running → settleProvision  (or teardown + releaseProvision)
 //
@@ -43,6 +43,7 @@ import { sendServiceEventEmail } from "@/lib/services/shared/service-event-email
 import { NotificationService, createServiceNotification } from "@/lib/notifications/service";
 import { deleteLinodeInstance, pollLinodeInstance } from "./lifecycle";
 import { sanitizeProviderMessage } from "./errors";
+import { vmProvisionHold } from "./provision-hold";
 import { backupSourceFailure, verifyBackupDeployment } from "./backup-source";
 
 const PROVISION_TIMEOUT_MS = 10 * 60_000;
@@ -134,6 +135,7 @@ export interface LinodeCreateArgs {
     user: { id: string; email?: string | null };
     body: Record<string, unknown>;
     supabase: SupabaseClient;
+    requestKey?: string | null;
     idempComplete: ((data: unknown) => Promise<void>) | null;
 }
 
@@ -142,6 +144,7 @@ export async function handleLinodeCreate({
     body,
     supabase,
     idempComplete,
+    requestKey,
 }: LinodeCreateArgs): Promise<Response> {
     // Kill-switch blocks CREATE only; day-2 ops on existing rows keep working.
     if (!(await getLinodeDeployEnabled())) {
@@ -279,14 +282,22 @@ export async function handleLinodeCreate({
         }
     }
 
-    // ── Billing hold (identical semantics to the Proxmox path) ──────────────
+    // Correlate a lost provider response using only the generated label.
+    const label = buildLinodeLabel(requestedLabel);
     const reservationResult = await reserveProvision({
         userId: user.id,
         initialCost: 0,
         hourlyRate: hourlyCost,
+        hold: vmProvisionHold(supabase, user.id, label, requestKey),
     });
     const reservation = reservationResult.reservation;
     if (!reservationResult.ok) {
+        if (reservationResult.reason === "duplicate") {
+            return Response.json({ ok: false, error: "This request already exists. Check your server list before retrying." }, { status: 409 });
+        }
+        if (reservationResult.reason === "unavailable") {
+            return Response.json({ ok: false, error: "Unable to confirm the billing reservation. Check your server list before retrying." }, { status: 503 });
+        }
         return Response.json(
             { ok: false, error: `Insufficient balance. You need at least $${hourlyCost.toFixed(5)} to create this server.` },
             { status: 402 }
@@ -294,7 +305,6 @@ export async function handleLinodeCreate({
     }
 
     // ── Create the instance ──────────────────────────────────────────────────
-    const label = buildLinodeLabel(requestedLabel);
     const shared = {
         region,
         type: typeId,
@@ -315,7 +325,12 @@ export async function handleLinodeCreate({
     try {
         instance = await LinodeClient.post<LinodeInstance>("/linode/instances", createPayload);
     } catch (e) {
-        await releaseProvision(reservation);
+        const status = (e as LinodeError).status;
+        const declined = !!status && [400, 401, 403, 404, 409, 422, 429].includes(status);
+        await releaseProvision(reservation, declined ? "failed" : "review");
+        if (!declined) {
+            return Response.json({ ok: false, error: "Creation was not confirmed. Check your server list and contact support before retrying." }, { status: 503 });
+        }
         // Never echo provider errors containing initialization data.
         if (backup && (e as LinodeError).code === "INVALID") {
             return Response.json({ ok: false, error: "Unable to restore this backup. Refresh the restore points and check the destination plan." }, { status: 409 });
@@ -391,10 +406,12 @@ export async function handleLinodeCreate({
     } catch (e) {
         // Orphan prevention: the instance exists but we can't track it — remove it.
         console.error("[Linode Create] DB reservation failed:", e instanceof Error ? e.message : e);
-        await deleteLinodeInstance(instance.id).catch((delErr) =>
-            console.error("[Linode Create] orphan cleanup failed for linode", instance.id, delErr)
-        );
-        await releaseProvision(reservation);
+        const removed = await deleteLinodeInstance(instance.id).then(() => true, () => false);
+        await releaseProvision(reservation, removed ? "failed" : "review");
+        if (!removed) {
+            console.error("[VM Create] Unconfirmed cleanup for provider instance", instance.id);
+            return Response.json({ ok: false, error: "Server cleanup needs review. Contact support before retrying." }, { status: 503 });
+        }
         return Response.json(
             { ok: false, error: "Unable to reserve your server. Please try again later." },
             { status: 500 }
@@ -525,7 +542,7 @@ export async function handleLinodeCreate({
             const cleanup = serverId == null
                 ? await deleteLinodeInstance(instance.id).then(() => true, () => false)
                 : await destroyServer(Number(serverId)).then(result => result.success, () => false);
-            await releaseProvision(reservation);
+            await releaseProvision(reservation, cleanup ? "failed" : "review");
             if (!cleanup) {
                 console.error("[VM Create] Operator cleanup required for server", serverId);
                 await updateStage("failed", 0, "Deployment could not be confirmed. Contact support before retrying.");

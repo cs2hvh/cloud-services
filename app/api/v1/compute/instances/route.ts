@@ -77,6 +77,7 @@ export const POST = withV1Auth("compute:create", async (req, auth) => {
       body: validation.data,
       supabase,
       idempComplete: request?.complete ?? null,
+      requestKey: key,
     });
     accepted = response.ok;
     return response as NextResponse;

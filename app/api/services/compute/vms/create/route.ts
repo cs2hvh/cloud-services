@@ -459,7 +459,7 @@ async function createServer(
     return fail({ ok: false, error: "Deployment options have changed. Refresh before trying again." }, { status: 409 });
   }
   if (computeProvider === "linode") {
-    const res = await handleLinodeCreate({ user, body, supabase, idempComplete });
+    const res = await handleLinodeCreate({ user, body, supabase, idempComplete, requestKey: idempKey });
     // handleLinodeCreate owns ~20 failure exits of its own and only settles the
     // idempotency key on success, so release the reservation here rather than
     // threading an abort callback through all of them.

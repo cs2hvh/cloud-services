@@ -53,6 +53,7 @@ async function main() {
       "20261222151001_compute_mobility",
       "20261222152000_compute_vm_network_resources",
       "20261222153000_compute_volume_allowances",
+      "20261222160000_compute_provision_holds",
     ]) {
       await db.exec(sql(file));
       console.log("Applied",file);

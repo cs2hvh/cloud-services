@@ -69,6 +69,22 @@ describe("VM deploy preflight and settlement", () => {
     query.maybeSingle.mockResolvedValue({ data: { id: 70 } });
   });
 
+  it("does not create another instance when a durable hold conflicts or cannot be verified", async () => {
+    mock.reserve.mockResolvedValueOnce({ok:false, reason:"duplicate"}).mockResolvedValueOnce({ok:false, reason:"unavailable"});
+    expect((await create()).status).toBe(409);
+    expect((await create()).status).toBe(503);
+    expect(mock.post).not.toHaveBeenCalled();
+    expect(mock.release).not.toHaveBeenCalled();
+  });
+
+  it("requests review instead of reissuing an uncertain provider create", async () => {
+    mock.post.mockRejectedValueOnce({ code: "TIMEOUT" });
+    expect((await create()).status).toBe(503);
+    expect(mock.post).toHaveBeenCalledOnce();
+    expect(mock.release).toHaveBeenCalledWith(expect.objectContaining({ userId: "customer" }), "review");
+    expect(query.insert).not.toHaveBeenCalled();
+  });
+
   it("checks cloud-init before the hold, encodes UTF-8 once and never persists the data", async () => {
     const user_data = "#cloud-config\n# Café\ntimezone: UTC\n";
     const response = await create({ user_data, backups_enabled: true, expected_hourly_usd: 0.01 });

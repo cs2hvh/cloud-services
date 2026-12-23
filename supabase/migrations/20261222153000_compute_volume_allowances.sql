@@ -3,7 +3,7 @@
 -- authorize an additional charge. Existing allocations count even detached.
 begin;
 
-create table public.compute_volume_allowances (
+create table if not exists public.compute_volume_allowances (
   owner_id uuid not null references auth.users(id) on delete restrict,
   region text not null check (region ~ '^[a-z0-9-]{2,48}$'),
   platform_funded boolean not null default false,
@@ -12,7 +12,7 @@ create table public.compute_volume_allowances (
   primary key (owner_id, region)
 );
 
-create table public.compute_volumes (
+create table if not exists public.compute_volumes (
   id uuid primary key default gen_random_uuid(),
   owner_id uuid not null,
   region text not null,
@@ -40,11 +40,11 @@ create table public.compute_volumes (
     (state in ('detached','attaching','attached','detaching','deleting','deleted') and provider_volume_id is not null)
   )
 );
-create unique index compute_volumes_owner_label
+create unique index if not exists compute_volumes_owner_label
   on public.compute_volumes(owner_id, region, lower(label)) where state not in ('failed','deleted');
-create index compute_volumes_observe on public.compute_volumes(last_checked_at nulls first, updated_at, id)
+create index if not exists compute_volumes_observe on public.compute_volumes(last_checked_at nulls first, updated_at, id)
   where state in ('creating','attaching','detaching','deleting','review');
-create index compute_volumes_server on public.compute_volumes(server_id) where server_id is not null;
+create index if not exists compute_volumes_server on public.compute_volumes(server_id) where server_id is not null;
 
 alter table public.compute_volume_allowances enable row level security;
 alter table public.compute_volumes enable row level security;
@@ -55,7 +55,7 @@ grant update (state, server_id, provider_volume_id, updated_at, pending_action, 
 
 -- Locking the allowance serializes creations across separate VMs. Reserve
 -- before sending a billable request. A lost reply still consumes the quota.
-create function public.reserve_compute_volume(
+create or replace function public.reserve_compute_volume(
   p_server_id bigint, p_owner_id uuid, p_instance_id bigint, p_region text, p_label text, p_size_gb integer,
   p_token uuid
 ) returns uuid language plpgsql security definer set search_path = '' as $$

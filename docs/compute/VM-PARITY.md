@@ -17,7 +17,7 @@ The pinned [Akamai OpenAPI specification](https://github.com/linode/linode-api-o
 ## Release sequence
 
 1. Rehearse on a disposable database. Review [VM billing and recovery](BILLING.md). Verify the deployed schema, functions, enabled provider features and token scopes. Keep the existing release available. No production action has been taken by this review.
-2. Apply the eight migrations listed below in order. Use a coordinated maintenance period for customer and operator writes. A new operation must be refused when its required lock or ownership relation is missing. Do not enable deletion protection until every customer deletion handler enforces it.
+2. Apply the nine migrations listed below in order. Rehearse the [rollback procedure](VM-ROLLBACK.md) before cutover. Use a coordinated maintenance period for customer and operator writes. A new operation must be refused when its required lock or ownership relation is missing. Do not enable deletion protection until every customer deletion handler enforces it.
 3. Keep the hourly timer on the stable version for the cutover hour. Allow at least one full UTC hour of interval capture, then compare a scoped compute dry run with source events. Switch the sweep once. Never run two charging schedulers. Pre-installation hours or mixed-rate hours without a supported policy require review.
 4. Release both web and admin apps. The separate admin checkout uses the teardown patch first and the operations patch second. Reset no user worktrees. Verify both apps use the same database, reject conflicting operations, and close the same meter without the extra legacy debit. Audit any historical operator deletions separately.
 5. Publish the inference Worker separately. Verify the service-to-service authorization path, scheduler results, and a sample notification delivery. Confirm catalog, billing and recovery jobs finish. An active timer alone is insufficient.
@@ -34,6 +34,7 @@ The pinned [Akamai OpenAPI specification](https://github.com/linode/linode-api-o
 6. [20261222151001_compute_mobility](../../supabase/migrations/20261222151001_compute_mobility.sql)
 7. [20261222152000_compute_vm_network_resources](../../supabase/migrations/20261222152000_compute_vm_network_resources.sql)
 8. [20261222153000_compute_volume_allowances](../../supabase/migrations/20261222153000_compute_volume_allowances.sql)
+9. [20261222160000_compute_provision_holds](../../supabase/migrations/20261222160000_compute_provision_holds.sql)
 
 ### Schedules and reconciliation
 
@@ -41,12 +42,16 @@ The pinned [Akamai OpenAPI specification](https://github.com/linode/linode-api-o
 |---|---|---|
 | Systemd `ahura-billing-sweep` | Hourly at :10 | Prior completed hour, eligible meter intervals, charges, arrears and a full-run receipt. A scoped repair skips unrelated inference settlement. |
 | Inference Worker → `/api/internal/linode/sync` | Hourly at :07 | Fresh region, plan, availability and image catalogs. |
-| Inference Worker → `/api/internal/linode/operations` | Every five minutes at :02, :07, :12 etc. | Alert checks, mobility outcomes and volume verification. HTTP 503 indicates at least one job failed or returned unresolved reviews. Inspect all three summaries. |
+| Inference Worker → `/api/internal/linode/operations` | Every five minutes at :02, :07, :12 etc. | Alert checks, mobility outcomes, volume verification and hold recovery. Inspect all four summaries after HTTP 503, including holds returned for operator review. |
 | Inference Worker → `/api/internal/linode/reconcile` | Every six hours at :15 | Inventory drift, stale power and recorded provisioning, resize and restore recovery. A stale request without evidence stays in review. |
+
+### Interrupted deployments
+
+For a VM create, the generated label, owner, request digest and one-hour hold commit together before calling the provider. After the meter opens, the release receipt and wallet credit commit together. A missing or denied reservation prevents a provider write. The service never automatically resubmits an uncertain provider request. Every five minutes, the operations task checks up to 50 pending holds older than 75 minutes. It returns the temporary funds independently of provider state and marks the result for operator review. Inspect the admin Servers page and match the label and owner against the VM inventory, meter and provider before any follow-up. A returned hold is never grounds to issue a second credit.
 
 ### Network operations
 
-The service-only allowance records specify included features per owner and local VM. Use a unique group for a private VLAN. A VPC can be shared only across eligible servers belonging to the same owner and region. Configure verified recovery access and a trusted management /32 before offering a dedicated firewall. Backend registration requires a pre-approved existing listener. Resource creation and deletion are distinct actions. A missing provider confirmation leaves an operator review record, and unresolved associations prevent VM deletion or migration.
+Follow the [dedicated VPC firewall procedure](VPC-FIREWALL.md) if the account has no approved default. The service-only allowance records specify included features per owner and local VM. Use a unique group for a private VLAN. A VPC can be shared only across eligible servers belonging to the same owner and region. Configure verified recovery access and a trusted management /32 before offering a dedicated firewall. Backend registration requires a pre-approved existing listener. Resource creation and deletion are distinct actions. A missing provider confirmation leaves an operator review record, and unresolved associations prevent VM deletion or migration.
 
 For a detached dedicated firewall, an operator can authorize one repair by setting `restore_revision` on that machine's firewall allowance to the exact current registry revision. Verify no concurrent changes through any other provider console. The flow checks a stopped legacy VM, single public configuration, matching ownership markers, policy version, recovery rule, no other assigned policy and no devices on the policy. It rechecks before assigning that single policy and verifies membership afterward. The provider's replacement API has no conditional update across external consoles. No arbitrary policy IDs are accepted.
 
