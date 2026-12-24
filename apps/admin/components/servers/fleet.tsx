@@ -74,7 +74,7 @@ export function ServersFleet() {
         title="Servers"
         description="Manage customer virtual machines across Linode and Proxmox."
         actions={
-          <>
+          <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" onClick={refreshAll}>
               <RefreshCw className="size-4" />Refresh fleet
             </Button>
@@ -84,7 +84,10 @@ export function ServersFleet() {
                 <ExternalLink className="ml-2 h-3.5 w-3.5" />
               </Link>
             </Button>
-          </>
+            <Button asChild size="sm" variant="outline">
+              <Link href="/servers/networking" prefetch={false}>Networking</Link>
+            </Button>
+          </div>
         }
       />
 
