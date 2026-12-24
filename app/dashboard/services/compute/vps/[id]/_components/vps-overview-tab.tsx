@@ -1,14 +1,9 @@
 'use client';
 
-import { Copy, Download, FileText, RefreshCw } from 'lucide-react';
-
+import { ArrowUpRight, Copy } from 'lucide-react';
+import Link from 'next/link';
+import { HOURS_IN_MONTH } from '@/lib/pricing/hours';
 import { type ServerActions, type ServerData } from './types';
-
-const SERIF_STYLE: React.CSSProperties = {
-  fontFamily: 'var(--font-nunito), system-ui, sans-serif',
-};
-const MONO = 'font-[var(--font-geist-mono),ui-monospace,monospace]';
-const ACCENT = '#0095FF';
 
 interface VpsOverviewTabProps extends ServerActions {
   server: ServerData;
@@ -20,331 +15,116 @@ interface VpsOverviewTabProps extends ServerActions {
   memGB: number;
   monthlyCost: number;
   dailyCost: number;
-  /** Jump to the Settings tab (where the resize section lives). */
   onResize?: () => void;
+  onTab?: (tab: string) => void;
 }
 
-// ─── Section header ────────────────────────────────────────────────
+const panel = 'vm-panel p-4 sm:p-5';
+const title = 'vm-section-title';
+const action = 'inline-flex items-center gap-1 text-[13px] font-medium text-[#58b8ff] hover:text-sky-200';
+const muted = 'text-[13px] leading-5 text-zinc-400';
 
-function SectionHead({
-  num,
-  title,
-  description,
-  action,
-}: {
-  num: string;
-  title: string;
-  description?: string;
-  action?: { label: string; icon?: React.ReactNode; onClick?: () => void };
-}) {
-  return (
-    <div className="flex items-start justify-between gap-4 mb-4">
-      <div className="flex items-start gap-3.5 min-w-0">
-        <span className={`${MONO} pt-0.5 text-[11px] font-semibold tracking-[0.06em] text-white/35 min-w-[24px]`}>
-          {num}
-        </span>
-        <div className="min-w-0">
-          <h3 className="text-[15px] font-semibold tracking-[-0.015em] text-white mb-0.5">{title}</h3>
-          {description && <p className="text-[12px] text-white/50">{description}</p>}
-        </div>
-      </div>
-      {action && (
-        <button
-          type="button"
-          onClick={action.onClick}
-          className={`${MONO} inline-flex items-center gap-1.5 h-7 px-2.5 text-[10px] uppercase tracking-[0.12em] text-white/55 hover:text-white border border-white/[0.08] hover:border-white/[0.14] bg-transparent hover:bg-white/[0.03] rounded-[4px] transition-colors shrink-0`}
-        >
-          {action.icon}
-          {action.label}
-        </button>
-      )}
-    </div>
-  );
+function Row({ label, value, copy }: { label: string; value: string; copy?: () => void }) {
+  return <div className="flex flex-wrap items-baseline justify-between gap-2 py-3 text-[13px]">
+    <dt className="vm-caption">{label}</dt>
+    <dd className="flex items-center gap-2 text-right text-zinc-100 font-medium min-w-0 max-w-full">
+      <span className="break-words">{value}</span>
+      {copy && <button type="button" onClick={copy} aria-label={`Copy ${label}`} className="text-zinc-400 hover:text-sky-300"><Copy size={14}/></button>}
+    </dd>
+  </div>;
 }
 
 export function VpsOverviewTab({
-  server,
-  isRunning,
-  isRDP,
-  accessCmd,
-  memGB,
-  monthlyCost,
-  dailyCost,
-  copyToClipboard,
-  onResize,
+  server, isRunning, isProvisioning, isFailed, isRDP, accessCmd, memGB, monthlyCost, dailyCost, copyToClipboard, onResize, onTab,
 }: VpsOverviewTabProps) {
-  // Parse the SSH command into prompt + cmd + arg pieces
-  const sshParts = (() => {
-    // accessCmd is either "ssh user@ip" or "ip:3389"
-    if (isRDP) return { cmd: '', user: '', host: accessCmd };
-    const m = accessCmd.match(/^ssh\s+(.+)$/);
-    return m ? { cmd: 'ssh', user: '', host: m[1] } : { cmd: 'ssh', user: '', host: accessCmd };
-  })();
+  const linode = server.provider === 'linode' ? server.details?.linode : undefined;
+  const date = (s: string) => new Date(s).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  const rate = Number(server.hourly_cost);
+  const priced = server.hourly_cost != null && Number.isFinite(rate) && rate >= 0;
+  const address = linode?.ipv6?.split('/')[0];
 
   return (
-    <div className="space-y-7">
-      {/* ── 01 · Quick access ─────────────────────────────── */}
-      <section>
-        <SectionHead
-          num="01"
-          title="Quick access"
-          description={
-            isRDP
-              ? 'Connect via Remote Desktop. Use the server password set at provisioning.'
-              : 'SSH into the server. Default user is shown in the command.'
-          }
-          action={{ label: 'Download .pem', icon: <FileText className="h-3 w-3" /> }}
-        />
-
-        <div className="border border-white/[0.06] bg-[#111216] rounded-[6px] overflow-hidden">
-          {/* Header */}
-          <div className="flex items-center justify-between px-4 py-2.5 bg-[#08090b] border-b border-white/[0.06]">
-            <div className={`${MONO} flex items-center gap-2 text-[10px] uppercase tracking-[0.12em] font-semibold text-white/55`}>
-              <span className="h-2 w-2 rounded-full bg-emerald-400" style={{ boxShadow: '0 0 6px #4ade80' }} />
-              {isRDP ? 'RDP Endpoint' : 'SSH Command'}
-            </div>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                className={`${MONO} text-[10px] uppercase tracking-[0.06em] font-medium text-white/55 hover:text-white px-2.5 py-1 rounded-[4px] hover:bg-white/[0.04] transition-colors`}
-              >
-                Open in terminal
-              </button>
-              <button
-                type="button"
-                onClick={() => copyToClipboard(accessCmd, isRDP ? 'RDP address' : 'SSH command')}
-                className={`${MONO} text-[10px] uppercase tracking-[0.06em] font-medium px-2.5 py-1 rounded-[4px] transition-colors`}
-                style={{ color: ACCENT }}
-                onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(0,149,255,0.08)'; }}
-                onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
-              >
-                Copy
-              </button>
-            </div>
+    <div className="grid gap-5 @[850px]:grid-cols-[minmax(0,1fr)_328px] @[1280px]:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="min-w-0 space-y-5">
+        <section className={panel}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className={title}>Connect</h2>
+            {onTab && <button className={action} onClick={() => onTab('networking')}>Network details <ArrowUpRight size={15}/></button>}
           </div>
+          <p className={muted + ' mt-2'}>
+            {isRunning ? (isRDP ? 'Use this address in Remote Desktop.' : 'Run this command in your terminal with the credentials configured at deployment.')
+              : isProvisioning ? 'Connection details will be available when provisioning finishes.'
+              : isFailed ? 'Check the server status before connecting.' : 'Start the server before connecting.'}
+          </p>
+          {accessCmd && <div className="mt-4 flex gap-3 items-center justify-between py-3 pl-4 pr-2.5 rounded-lg border border-white/10 bg-[#08090b]">
+            <code className="text-[13px] text-zinc-100 break-all">{!isRDP && <span aria-hidden className="text-sky-400 mr-2">$</span>}{accessCmd}</code>
+            <button type="button" className="flex items-center gap-2 text-xs font-medium text-zinc-200 hover:text-white rounded-md border border-white/15 px-2.5 py-1.5 hover:bg-white/10"
+              onClick={() => copyToClipboard(accessCmd, isRDP ? 'Remote desktop address' : 'SSH command')}>
+              <Copy size={13}/>Copy
+            </button>
+          </div>}
+          <dl className="mt-2 divide-y divide-white/[0.06]">
+            <Row label="Primary IPv4" value={server.ip || 'Unassigned'} copy={server.ip ? () => copyToClipboard(server.ip, 'IPv4') : undefined}/>
+            {address && <Row label="IPv6" value={address} copy={() => copyToClipboard(address, 'IPv6')}/>}
+          </dl>
+        </section>
 
-          {/* Body — terminal-style line */}
-          <div className={`${MONO} px-5 py-4 flex items-center gap-2.5 text-[13px]`}>
-            <span style={{ color: ACCENT }}>$</span>
-            {sshParts.cmd && <span className="text-white">{sshParts.cmd}</span>}
-            <span className="text-white/55">{sshParts.host}</span>
+        <section className={panel}>
+          <div className="flex items-center justify-between">
+            <h2 className={title}>Configuration</h2>
+            {onResize && !isProvisioning && !isFailed &&
+              <button type="button" className={action} onClick={onResize}>Resize</button>}
           </div>
-        </div>
-      </section>
-
-      {/* ── 02 · Instance profile ─────────────────────────── */}
-      <section>
-        <SectionHead
-          num="02"
-          title="Instance profile"
-          description="Capacity, placement, and hardware allocation."
-          action={{ label: 'Resize', icon: <RefreshCw className="h-3 w-3" />, onClick: onResize }}
-        />
-
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-          <InfoCell label="Compute" value={String(server.cpu_cores)} unit="vCPU" meta="Virtual cores · shared" />
-          <InfoCell label="Memory" value={String(memGB)} unit="GB" meta="Provisioned RAM" />
-          <InfoCell label="Storage" value={String(server.disk_gb)} unit="GB" meta="NVMe attached" />
-          <InfoCell
-            label="Location"
-            value={server.displayRegion || server.region || 'Pending'}
-            mono
-          />
-        </div>
-      </section>
-
-      {/* ── 03 · Machine ──────────────────────────────────── */}
-      <section>
-        <SectionHead num="03" title="Machine" description="Identity, image, and system metadata." />
-
-        <div className="border border-white/[0.06] bg-[#111216] rounded-[6px] overflow-hidden">
-          <DataRow label="Hostname" value={server.name} mono action="Edit" />
-          <DataRow
-            label="Public IPv4"
-            value={server.ip || '—'}
-            mono
-            tag="Static"
-            action="Copy"
-            onAction={() => server.ip && copyToClipboard(server.ip, 'IP address')}
-          />
-          <DataRow
-            label="Operating system"
-            value={server.os}
-            tag="Linux"
-          />
-          <DataRow
-            label="Region"
-            value={server.displayRegion || server.region || 'Unavailable'}
-            tag={server.location ?? undefined}
-          />
-          {server.vmid !== null && server.vmid !== undefined && (
-            <DataRow label="VMID" value={String(server.vmid)} mono action="Copy" />
+          <dl className="mt-3 grid gap-x-7 divide-y divide-white/[.06] @[1160px]:grid-cols-2 @[1160px]:divide-y-0">
+            <Row label="Compute" value={`${server.cpu_cores} vCPU`}/>
+            <Row label="Memory" value={`${memGB} GB`}/>
+            <Row label="Local disk" value={`${server.disk_gb} GB`}/>
+            <Row label="Operating system" value={server.os || 'Unavailable'}/>
+            <Row label="Region" value={server.displayRegion || server.region || 'Unavailable'}/>
+            <Row label="Created" value={date(server.created_at)}/>
+          </dl>
+          {server.provider === 'linode' && !isProvisioning && !isFailed && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4 mt-2">
+              <span className={muted}>Start a new VM with these settings and a fresh disk.</span>
+              <Link href={`/dashboard/services/compute/vps/new?configuration=${server.id}`} className={action}>
+                Use configuration <ArrowUpRight size={15}/>
+              </Link>
+            </div>
           )}
-          <DataRow
-            label="Created"
-            value={new Date(server.created_at).toLocaleString('en-US', {
-              year: 'numeric',
-              month: 'short',
-              day: 'numeric',
-              hour: '2-digit',
-              minute: '2-digit',
-            })}
-          />
-        </div>
-      </section>
-
-      {/* ── 04 · Billing ──────────────────────────────────── */}
-      <section>
-        <SectionHead
-          num="04"
-          title="Billing"
-          description="Rate and estimates. Billed per second since first boot."
-          action={{ label: 'Invoice history', icon: <Download className="h-3 w-3" /> }}
-        />
-
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
-          {/* Big monthly */}
-          <div className="border border-white/[0.06] bg-[#111216] rounded-[6px] px-5 py-5">
-            <div className="flex items-baseline gap-1 mb-2">
-              <span style={SERIF_STYLE} className="text-[20px] text-white/55 font-medium">$</span>
-              <span
-                style={SERIF_STYLE}
-                className="text-[40px] leading-none text-white font-bold tracking-[-0.035em] tabular-nums"
-              >
-                {monthlyCost.toFixed(2)}
-              </span>
-              <span className={`${MONO} ml-1.5 text-[12px] text-white/45`}>/mo</span>
-            </div>
-            <div className={`${MONO} flex items-center gap-2 text-[11px] text-white/55`}>
-              <span>${(server.hourly_cost || 0).toFixed(3)}/hr</span>
-              <span className="h-[3px] w-[3px] rounded-full bg-white/25" />
-              <span>billed per second</span>
-              {!isRunning && (
-                <>
-                  <span className="h-[3px] w-[3px] rounded-full bg-white/25" />
-                  <span className="text-amber-300/85">paused</span>
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Breakdown */}
-          <div className="border border-white/[0.06] bg-[#111216] rounded-[6px] px-5 py-4 flex flex-col justify-between">
-            <BillingLine k="Hourly" v={`$${(server.hourly_cost || 0).toFixed(4)}`} />
-            <BillingLine k="Daily" v={`$${dailyCost.toFixed(2)}`} />
-            {server.billing_start && (
-              <BillingLine
-                k="Billing since"
-                v={new Date(server.billing_start).toLocaleDateString('en-US', {
-                  year: 'numeric',
-                  month: 'short',
-                  day: 'numeric',
-                })}
-              />
-            )}
-            <BillingLine
-              k="Next invoice"
-              v={new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toLocaleDateString('en-US', {
-                year: 'numeric',
-                month: 'short',
-                day: 'numeric',
-              })}
-              last
-            />
-          </div>
-        </div>
-      </section>
-    </div>
-  );
-}
-
-// ─── Subcomponents ──────────────────────────────────────────────────
-
-function InfoCell({
-  label,
-  value,
-  unit,
-  meta,
-  mono,
-}: {
-  label: string;
-  value: string;
-  unit?: string;
-  meta?: string;
-  mono?: boolean;
-}) {
-  return (
-    <div className="border border-white/[0.06] bg-[#111216] rounded-[5px] p-4 flex flex-col gap-1.5">
-      <span className={`${MONO} text-[10px] uppercase tracking-[0.14em] text-white/45`}>{label}</span>
-      <div className="flex items-baseline gap-0.5">
-        <span
-          style={SERIF_STYLE}
-          className={`text-[22px] leading-none font-bold tabular-nums tracking-[-0.02em] text-white truncate ${mono ? MONO : ''}`}
-        >
-          {value}
-        </span>
-        {unit && <span className={`${MONO} ml-1 text-[11px] text-white/55`}>{unit}</span>}
+        </section>
       </div>
-      {meta && <span className={`${MONO} mt-auto text-[10.5px] text-white/40`}>{meta}</span>}
-    </div>
-  );
-}
+      <div className="min-w-0 space-y-5">
+        <section className={panel}>
+          <h2 className={title}>Estimated cost</h2>
+          {priced ? <>
+            <div className="mt-4 text-[34px] font-semibold tracking-tight tabular-nums">
+              ${Number(monthlyCost).toFixed(2)} <span className="text-sm tracking-normal text-zinc-400 font-normal">/ month</span>
+            </div>
+            <p className={muted + ' mt-1'}>Based on {HOURS_IN_MONTH} hours at this rate.</p>
+            <dl className="mt-3 divide-y divide-white/[0.06]">
+              <Row label="Hourly" value={`$${rate.toFixed(5)}`}/>
+              <Row label="Daily" value={`$${dailyCost.toFixed(2)}`}/>
+              {server.billing_start && <Row label="Billing since" value={date(server.billing_start)}/>}
+            </dl>
+          </> : <p className={muted + ' mt-2'}>Pricing is unavailable.</p>}
+          <p className={`text-sm my-3 ${server.status === 'stopped' ? 'text-amber-200' : 'text-zinc-400'}`}>Stopped VMs remain billable.</p>
+          <Link className={action} href="/dashboard/billing">Billing history <ArrowUpRight size={15}/></Link>
+        </section>
 
-function DataRow({
-  label,
-  value,
-  mono,
-  tag,
-  action,
-  onAction,
-}: {
-  label: string;
-  value: string;
-  mono?: boolean;
-  tag?: string;
-  action?: string;
-  onAction?: () => void;
-}) {
-  return (
-    <div className="grid grid-cols-[140px_minmax(0,1fr)_auto] gap-3 items-center px-5 py-3 border-b border-white/[0.04] last:border-b-0 hover:bg-white/[0.02] transition-colors">
-      <span className={`${MONO} text-[10px] uppercase tracking-[0.08em] text-white/40 font-semibold`}>
-        {label}
-      </span>
-      <span className={`text-[12.5px] text-white flex items-center gap-2 min-w-0 ${mono ? MONO : ''}`}>
-        <span className="truncate">{value}</span>
-        {tag && (
-          <span
-            className={`${MONO} shrink-0 normal-case text-[9px] tracking-[0.06em] uppercase font-semibold px-1.5 py-0.5 border border-white/[0.08] bg-[#1a1c23] text-white/55 rounded-[3px]`}
-          >
-            {tag}
-          </span>
-        )}
-      </span>
-      {action ? (
-        <button
-          type="button"
-          onClick={onAction}
-          className={`${MONO} text-[10px] uppercase tracking-[0.08em] font-semibold text-white/45 hover:text-[#0095FF] px-2 py-1 rounded-[3px] hover:bg-[rgba(0,149,255,0.08)] transition-colors inline-flex items-center gap-1`}
-        >
-          {action === 'Copy' && <Copy className="h-2.5 w-2.5" />}
-          {action}
-        </button>
-      ) : (
-        <span />
-      )}
-    </div>
-  );
-}
-
-function BillingLine({ k, v, last }: { k: string; v: string; last?: boolean }) {
-  return (
-    <div
-      className={`${MONO} flex items-center justify-between py-2 text-[11px] ${
-        last ? '' : 'border-b border-dashed border-white/[0.06]'
-      }`}
-    >
-      <span className="text-[10px] uppercase tracking-[0.08em] font-semibold text-white/40">{k}</span>
-      <span className="text-white/85 font-medium">{v}</span>
+        {server.provider === 'linode' && <section className={panel}>
+          <h2 className={title}>Protection</h2>
+          <button type="button" onClick={() => onTab?.('backups')} className="mt-3 border-t border-white/[.06] py-3 flex items-center gap-2 w-full text-sm text-left hover:text-sky-300">
+            Backups
+            <span className="ml-auto text-zinc-300">{linode?.backups_enabled == null ? 'Check status' : linode.backups_enabled ? 'Enabled' : 'Off'}</span>
+            <ArrowUpRight size={15}/>
+          </button>
+          <button type="button" onClick={() => onTab?.('storage')} className="pt-3 border-t border-white/10 flex items-center gap-2 w-full text-sm text-left hover:text-sky-300">
+            Disk encryption
+            <span className="ml-auto text-zinc-300">{linode?.disk_encryption == null ? 'Check disks' : linode.disk_encryption ? 'Enabled' : 'Off'}</span>
+            <ArrowUpRight size={15}/>
+          </button>
+        </section>}
+      </div>
     </div>
   );
 }

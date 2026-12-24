@@ -18,7 +18,7 @@ export function VpsPasswordResetSection({ server }: { server: ServerData }) {
   const [confirming, setConfirming] = useState(false);
   const [resetting, setResetting] = useState(false);
 
-  const access = getAccessInfo(server.os);
+  const access = getAccessInfo(server.os, server.provider);
   const proto = access.isRDP ? 'RDP' : 'SSH';
   const isRunning = server.status === 'running';
 
@@ -44,7 +44,7 @@ export function VpsPasswordResetSection({ server }: { server: ServerData }) {
   };
 
   return (
-    <div className="border border-white/[0.06] bg-[#111216] rounded-[6px] px-5 py-4">
+    <div className="vm-panel px-5 py-4">
       <div className="flex items-start gap-3 mb-3.5">
         <div className="h-10 w-10 shrink-0 flex items-center justify-center border border-white/[0.08] bg-white/[0.03] rounded-[5px]">
           <KeyRound className="h-4 w-4" style={{ color: ACCENT }} />

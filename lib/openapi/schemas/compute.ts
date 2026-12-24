@@ -43,12 +43,14 @@ export const ComputeInstanceDeleteResponseSchema = z.object({
   data: z.object({
     id: z.number().openapi({ example: 1042 }),
     deleted: z.boolean().openapi({ example: true }),
+    cleanup_pending: z.boolean().optional(),
+    message: z.string().optional(),
   }),
 }).openapi('ComputeInstanceDeleteResponse');
 
 // ─── Create ──────────────────────────────────────────────────────────────────
 
-export const CreateComputeInstanceRequestSchema = z.object({
+const CreateFromImage = z.object({
   label: z.string().min(3).max(64).openapi({
     example: 'web-01',
     description: 'Instance label: 3-64 characters of letters, numbers, dots, dashes or underscores, starting and ending with a letter or number. A short random suffix is appended on creation.',
@@ -64,7 +66,28 @@ export const CreateComputeInstanceRequestSchema = z.object({
   }),
   backups_enabled: z.boolean().optional().openapi({ example: false, description: 'Enable the backups add-on (billed additionally)' }),
   disk_encryption: z.boolean().optional().openapi({ example: true, description: 'Enable disk encryption where the region supports it (default true)' }),
-}).openapi('CreateComputeInstanceRequest');
+  user_data: z.string().min(1).optional().openapi({
+    example: '#cloud-config\ntimezone: UTC\n',
+    description: 'Optional UTF-8 cloud-init user data for first boot. Send plain text. Requires a compatible image and region. Omit secrets.',
+  }),
+  expected_hourly_usd: z.number().positive().optional().openapi({
+    example: 0.036,
+    description: 'Expected total hourly USD including backups. A quote change returns 409 before funds are reserved.',
+  }),
+});
+
+const CreateFromBackup = CreateFromImage.omit({
+  image: true, root_pass: true, ssh_key_ids: true, user_data: true,
+}).extend({
+  backup_source: z.object({
+    server_id: z.number().int().positive().openapi({ description: 'ID of your original instance' }),
+    backup_id: z.number().int().positive().openapi({ description: 'Successful, available restore point from that instance' }),
+  }).strict().openapi({ description: 'Restore disks and existing credentials on a new billable instance in the same region. The new plan must fit the source and backup. Omit image, root_pass, ssh_key_ids and user_data.' }),
+}).strict();
+
+export const CreateComputeInstanceRequestSchema = z.union([
+  CreateFromImage.strict(), CreateFromBackup,
+]).openapi('CreateComputeInstanceRequest');
 
 export const CreateComputeInstanceResponseSchema = z.object({
   ok: z.boolean().openapi({ example: true }),
@@ -82,13 +105,13 @@ export const CreateComputeInstanceResponseSchema = z.object({
   pricing: z.object({
     hourlyCost: z.number().openapi({ example: 0.036 }),
     monthlyCost: z.number().openapi({ example: 25.92 }),
-    initialCharge: z.number().openapi({ example: 0.036 }),
+    initialCharge: z.number().openapi({ example: 0.036, description: 'Temporary one-hour balance hold, released on settlement or failure' }),
     backupsHourly: z.number().openapi({ example: 0 }),
   }),
   ssh: z.object({
     username: z.string().openapi({ example: 'root' }),
     port: z.number().openapi({ example: 22 }),
-  }),
+  }).nullable().openapi({ description: 'Default login for new images. Null when restoring the existing login settings of a backup.' }),
 }).openapi('CreateComputeInstanceResponse');
 
 // ─── Update ──────────────────────────────────────────────────────────────────
@@ -113,7 +136,8 @@ export const ComputeActionResponseSchema = z.object({
   data: z.object({
     id: z.number().openapi({ example: 1042 }),
     action: z.enum(['boot', 'reboot', 'shutdown']).openapi({ example: 'reboot' }),
-    status: z.string().openapi({ example: 'running', description: 'Expected status after the action completes' }),
+    status: z.string().openapi({ example: 'running', description: 'Last recorded instance state' }),
+    pending: z.boolean().openapi({ example: false }),
   }),
 }).openapi('ComputeActionResponse');
 
@@ -127,6 +151,9 @@ export const ResizeComputeInstanceRequestSchema = z.object({
 }).openapi('ResizeComputeInstanceRequest');
 
 const ComputeResizePlanSchema = z.object({
+  generation: z.string().nullable().openapi({ example: 'G8' }),
+  class: z.string().openapi({ example: 'dedicated' }),
+  available: z.boolean().nullable().openapi({ description: 'Latest regional availability, null if unknown' }),
   slug: z.string().openapi({ example: 'linode:g6-standard-4', description: 'Plan slug — pass the type ID (with or without the linode: prefix) to POST .../resize' }),
   name: z.string().openapi({ example: 'Linode 8GB' }),
   tier: z.enum(['shared', 'dedicated']).openapi({ example: 'shared' }),
@@ -253,6 +280,7 @@ export const ComputeRegionListResponseSchema = z.object({
 }).openapi('ComputeRegionListResponse');
 
 export const ComputeTypeSchema = z.object({
+  generation: z.string().nullable().openapi({ example: 'G7' }),
   id: z.string().openapi({ example: 'g6-standard-2', description: 'Type ID (use as `type` when creating instances)' }),
   label: z.string().openapi({ example: 'Linode 4GB' }),
   class: z.string().openapi({ example: 'standard', description: 'Plan class (nanode, standard, dedicated, highmem, premium)' }),
@@ -271,12 +299,20 @@ export const ComputeTypeSchema = z.object({
     region: z.string().openapi({ example: 'br-gru' }),
     hourly: z.number().openapi({ example: 0.043 }),
     monthly: z.number().openapi({ example: 30.96 }),
+    backups_hourly: z.number().nullable(),
+    backups_monthly: z.number().nullable(),
   })).openapi({ description: 'Regions where the price differs from the base price' }),
 }).openapi('ComputeType');
 
 export const ComputeTypeListResponseSchema = z.object({
   data: z.array(ComputeTypeSchema),
-  meta: PaginationMetaSchema,
+  meta: z.object({
+    total: z.number().int(),
+    availability: z.record(z.string(), z.record(z.string(), z.boolean())).openapi({
+      description: 'Region ID to type ID to observed stock. Missing pairs have no confirmed observation.',
+    }),
+    availability_checked_at: z.record(z.string(), z.string().nullable()),
+  }),
 }).openapi('ComputeTypeListResponse');
 
 export const ComputeImageSchema = z.object({

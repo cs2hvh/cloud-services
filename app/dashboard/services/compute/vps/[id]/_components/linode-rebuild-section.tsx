@@ -35,7 +35,7 @@ export function LinodeRebuildSection({
   const [open, setOpen] = useState(false);
 
   return (
-    <div className="border border-white/[0.06] bg-[#111216] rounded-[6px] px-5 py-4 flex items-center justify-between gap-4 flex-wrap">
+    <div className="vm-panel px-5 py-4 flex items-center justify-between gap-4 flex-wrap">
       <div className="flex items-start gap-3 min-w-0">
         <div className="h-10 w-10 shrink-0 flex items-center justify-center border border-white/[0.08] bg-white/[0.03] rounded-[5px]">
           <RefreshCcwDot className="h-4 w-4 text-white/50" />
@@ -150,7 +150,7 @@ function RebuildDialog({
               <AlertTriangle className="h-4 w-4 text-red-300" />
             </div>
             <div>
-              <h3 className="text-[15px] font-semibold text-white">Rebuild {server.name}</h3>
+              <h3 className="vm-section-title">Rebuild {server.name}</h3>
               <p className={`${MONO} text-[10.5px] text-white/40 mt-1 leading-relaxed`}>
                 Erases every disk and deploys the image below. This cannot be undone.
               </p>

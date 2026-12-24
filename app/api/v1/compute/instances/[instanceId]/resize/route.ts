@@ -36,6 +36,7 @@ export const GET = withV1Auth("compute:resize:options", async (_req, auth, conte
         plan_slug: (server!.plan_slug as string | null) ?? null,
         memory_mb: (server!.memory_mb as number | null) ?? null,
         disk_gb: (server!.disk_gb as number | null) ?? null,
+        details: (server!.details as Record<string, unknown> | null) ?? null,
       },
       supabase
     );

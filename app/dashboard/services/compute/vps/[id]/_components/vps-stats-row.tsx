@@ -1,10 +1,7 @@
 'use client';
 
-// VPS detail metric strip — 4 cards with mono label, Live pill,
-// big value + unit, and inline sparkline/bar visualization, mono
-// sub-line at the bottom. Matches the dashboard's editorial pattern.
-
-import { type VMMetrics } from '@/hooks/use-vm-metrics';
+import type { VMMetrics, VMMetricsHistoryPoint } from '@/hooks/use-vm-metrics';
+import { HOURS_IN_MONTH } from '@/lib/pricing/hours';
 import { type ServerData, formatBytes } from './types';
 
 const SERIF_STYLE: React.CSSProperties = {
@@ -17,6 +14,7 @@ interface VpsStatsRowProps {
   server: ServerData;
   isRunning: boolean;
   vmMetrics: VMMetrics | null;
+  history?: VMMetricsHistoryPoint[];
   memGB: number;
   monthlyCost: number;
 }
@@ -34,53 +32,60 @@ interface Stat {
   live?: boolean;
 }
 
-// Deterministic-ish bars for visual rhythm when we don't have history.
-function pseudoSpark(seed: number, length = 15): number[] {
-  const out: number[] = [];
-  let s = seed * 1000;
-  for (let i = 0; i < length; i++) {
-    s = (s * 9301 + 49297) % 233280;
-    const r = s / 233280;
-    out.push(15 + Math.floor(r * 70));
-  }
-  return out;
+function sparkline(history: VMMetricsHistoryPoint[], field: 'cpu' | 'net_out' | 'disk_read' | 'disk_iops') {
+  const samples = history.slice(-15).map((point) => point[field] ?? NaN);
+  if (samples.length < 2 || samples.some((n) => !Number.isFinite(n) || n < 0)) return;
+  // CPU has a fixed percent scale. Traffic and I/O use the observed peak.
+  const scale = field === 'cpu' ? 100 : Math.max(...samples);
+  if (scale === 0) return;
+  return samples.map((n) => Math.min(100, (n / scale) * 100));
+}
+
+function byteValue(bytes: number | null, perSecond = false) {
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return { value: '—' };
+  const [value, unit] = formatBytes(Math.round(bytes)).split(' ');
+  return { value, unit: perSecond ? `${unit}/s` : unit };
 }
 
 export function VpsStatsRow({
   server,
   isRunning,
   vmMetrics: metrics,
+  history = [],
   memGB,
   monthlyCost,
 }: VpsStatsRowProps) {
-  const live = isRunning && metrics;
+  const isLinode = server.provider === 'linode';
+  const latest = history.at(-1);
+  // The Linode adapter fills missing stats with zeros. With no samples,
+  // show known allocations instead of implying that the server is idle.
+  const showMetrics = isRunning && metrics && (!isLinode || (metrics.status === 'running' && !!latest));
 
-  const stats: Stat[] = live
+  const iops = isLinode && metrics && 'disk_iops' in metrics;
+  const stats: Stat[] = showMetrics
     ? [
         {
           label: 'CPU',
           value: metrics.cpu.toFixed(1),
           unit: '%',
-          spark: pseudoSpark(metrics.cpu || 1),
-          sub: { left: `${server.cpu_cores} vCPU allocated`, right: '15m' },
+          spark: sparkline(history, 'cpu'),
+          sub: { left: `${server.cpu_cores} vCPU allocated` },
           warn: metrics.cpu > 80,
-          live: true,
+          live: !isLinode,
         },
         // Linode-backed servers never report memory usage. Showing "0 B of
         // 2.0 GB — 0%" on a working server is actively misleading, so surface
         // the allocation (which we do know) and say the usage isn't measured.
-        server.provider === 'linode'
+        isLinode
           ? {
               label: 'Memory',
-              value: formatBytes(metrics.mem_total).split(' ')[0],
-              unit: ' ' + formatBytes(metrics.mem_total).split(' ')[1],
+              ...byteValue(metrics.mem_total || server.memory_mb * 1024 * 1024),
               sub: { left: 'Allocated · usage not reported' },
               live: false,
             }
           : {
               label: 'Memory',
-              value: formatBytes(metrics.mem_used).split(' ')[0],
-              unit: ' ' + formatBytes(metrics.mem_used).split(' ')[1],
+              ...byteValue(metrics.mem_used),
               bar: metrics.mem_pct,
               sub: { left: `of ${formatBytes(metrics.mem_total)}`, right: `${metrics.mem_pct.toFixed(0)}%` },
               warn: metrics.mem_pct > 85,
@@ -88,26 +93,27 @@ export function VpsStatsRow({
             },
         {
           label: 'Network',
-          value: formatBytes(metrics.net_out).split(' ')[0],
-          unit: ' ' + formatBytes(metrics.net_out).split(' ')[1],
-          spark: pseudoSpark((metrics.net_out || 1) / 1024),
-          sub: { left: 'Outbound' },
-          live: true,
+          // Proxmox status counters are cumulative. Only its RRD samples
+          // are rates. Linode's adapter already converts traffic to bytes/s.
+          ...byteValue(!isLinode && latest ? latest.net_out : metrics.net_out, !!latest),
+          spark: sparkline(history, 'net_out'),
+          sub: { left: latest ? 'Outbound' : 'Outbound total' },
         },
         {
-          label: 'Disk I/O',
-          value: formatBytes(metrics.disk_read).split(' ')[0],
-          unit: ' ' + formatBytes(metrics.disk_read).split(' ')[1],
-          spark: pseudoSpark((metrics.disk_read || 1) / 1024),
-          sub: { left: 'Read', right: 'NVMe' },
-          live: true,
+          label: isLinode && !iops ? 'Disk writes' : 'Disk I/O',
+          ...(isLinode
+            ? iops ? { value: metrics.disk_iops?.toLocaleString('en-US', { maximumSignificantDigits: 5 }) ?? '—', unit: 'IOPS' }
+              : { value: metrics.disk_read?.toLocaleString('en-US') ?? '—', unit: 'blocks' }
+            : byteValue(latest ? latest.disk_read : metrics.disk_read, !!latest)),
+          spark: sparkline(history, iops ? 'disk_iops' : 'disk_read'),
+          sub: { left: isLinode ? 'Latest sample' : latest ? 'Read' : 'Read total' },
         },
       ]
     : [
         {
           label: 'vCPU',
           value: String(server.cpu_cores),
-          sub: { left: 'Allocated cores' },
+          sub: { left: isRunning ? 'Allocated · usage unavailable' : 'Allocated cores' },
         },
         {
           label: 'Memory',
@@ -119,26 +125,25 @@ export function VpsStatsRow({
           label: 'Storage',
           value: String(server.disk_gb),
           unit: ' GB',
-          sub: { left: 'NVMe attached' },
+          sub: { left: 'Allocated disk' },
         },
         {
           label: 'Monthly',
-          value: monthlyCost.toFixed(2),
-          unit: ' $',
-          sub: { left: 'Est. at 730 hrs' },
+          value: `$${monthlyCost.toFixed(2)}`,
+          sub: { left: `Estimate for ${HOURS_IN_MONTH} hours` },
         },
       ];
 
   return (
-    <div className="mt-2 mb-8 grid grid-cols-2 lg:grid-cols-4 gap-2">
+    <div className="vm-metrics mt-2 mb-7">
       {stats.map((s) => (
         <div
           key={s.label}
-          className="border border-white/[0.06] bg-[#111216] rounded-[5px] p-4 flex flex-col gap-2.5"
+          className="relative flex flex-col justify-between gap-2.5"
         >
           {/* Top: label + Live pill */}
           <div className="flex items-center justify-between">
-            <span className={`${MONO} text-[10px] uppercase tracking-[0.14em] text-white/45`}>
+            <span className={`${MONO} text-[10.5px] uppercase tracking-[0.12em] text-white/60`}>
               {s.label}
             </span>
             {s.live && (
@@ -150,10 +155,10 @@ export function VpsStatsRow({
           </div>
 
           {/* Big value */}
-          <div className="flex items-baseline">
+          <div className="flex min-w-0 flex-wrap items-baseline">
             <span
               style={SERIF_STYLE}
-              className={`text-[30px] leading-none font-bold tabular-nums tracking-[-0.035em] ${
+              className={`break-all text-[23px] sm:text-[30px] leading-none font-semibold tabular-nums tracking-[-0.035em] ${
                 s.warn ? 'text-amber-300' : 'text-white'
               }`}
             >
@@ -165,8 +170,8 @@ export function VpsStatsRow({
           </div>
 
           {/* Sparkline bars or single bar */}
-          {s.spark && s.spark.length > 0 && (
-            <div className="h-8 flex items-end gap-[2px]">
+          {s.spark && s.spark.length > 0 && String(s.value).length <= 6 && (
+            <div className="hidden @[1080px]:flex absolute top-6 right-6 h-9 w-[24%] items-end gap-[2px]" aria-hidden="true">
               {s.spark.map((h, i) => (
                 <div
                   key={i}
@@ -174,7 +179,7 @@ export function VpsStatsRow({
                   style={{
                     height: `${h}%`,
                     background: 'rgba(0,149,255,0.09)',
-                    borderTop: `1.5px solid ${ACCENT}`,
+                    borderTop: h > 0 ? `1.5px solid ${ACCENT}` : undefined,
                   }}
                 />
               ))}
@@ -194,7 +199,7 @@ export function VpsStatsRow({
           )}
 
           {/* Sub line */}
-          <div className={`${MONO} flex items-center justify-between text-[10.5px] text-white/40`}>
+          <div className={`${MONO} flex items-center justify-between text-[11px] text-white/55`}>
             <span>{s.sub.left}</span>
             {s.sub.right && <span className="text-white/75">{s.sub.right}</span>}
           </div>

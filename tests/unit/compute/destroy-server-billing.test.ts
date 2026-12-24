@@ -1,4 +1,8 @@
 //@ts-nocheck
+vi.mock('@/lib/services/compute/mutation-lock', async (original) => ({
+  ...await original<typeof import('@/lib/services/compute/mutation-lock')>(),
+  acquireVmMutation: async () => ({ token: 'test', release: async () => {} }),
+}));
 // destroyServer used to log a failed billing close and hard-delete the servers
 // row anyway. billing.active_compute is keyed by billing_service_id and has no
 // foreign key back to servers, so the meter kept accruing every cron tick with
@@ -8,13 +12,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 import { destroyServer } from '@/lib/services/compute/server-lifecycle';
+import { LinodeClient } from '@/lib/services/linode/client';
 
 vi.mock('@/lib/supabase/server');
 vi.mock('@/config/billing-flow');
 vi.mock('@/lib/billing/credits');
 vi.mock('@/lib/proxmox-utils', () => ({ removeHostRoute: vi.fn(), addHostRoute: vi.fn() }));
 vi.mock('@/lib/proxmox/on-demand-vmac', () => ({ releaseVmacForIp: vi.fn(), isRoutedPool: () => false }));
-vi.mock('@/lib/services/compute/providers/linode/client', () => ({ deleteLinodeInstance: vi.fn() }));
+vi.mock('@/lib/services/linode/client', () => ({ LinodeClient: { delete: vi.fn() } }));
 // For the tests that run the REAL closeActiveBilling behind the module mock:
 // the v2 meter and the credit ledger it must never touch.
 vi.mock('@/lib/billing/meters', () => ({
@@ -22,7 +27,7 @@ vi.mock('@/lib/billing/meters', () => ({
   closeMeter: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('@/lib/supabase/queries/billing', () => ({
-  Billing: { deduct: vi.fn(), save_transaction: vi.fn(), move_credit: vi.fn() },
+  Billing: { deduct: vi.fn(), topup: vi.fn(), save_transaction: vi.fn(), move_credit: vi.fn() },
 }));
 
 const SERVER = {
@@ -34,14 +39,14 @@ const SERVER = {
 const deleted: number[] = [];
 const updates: Array<Record<string, unknown>> = [];
 
-function mockDb(server: unknown = SERVER) {
+function mockDb(server: unknown = SERVER, markError: Error | null = null) {
   return import('@/lib/supabase/server').then(({ createWorkerClient }) => {
     vi.mocked(createWorkerClient).mockResolvedValue({
       from: () => ({
         select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: server, error: null }) }) }),
         update: (patch: Record<string, unknown>) => {
           updates.push(patch);
-          return { eq: () => Promise.resolve({ error: null }) };
+          return { eq: () => Promise.resolve({ error: patch.status === 'destroyed' ? markError : null }) };
         },
         delete: () => ({
           eq: (_c: string, id: number) => { deleted.push(id ?? 42); return Promise.resolve({ error: null }); },
@@ -53,6 +58,7 @@ function mockDb(server: unknown = SERVER) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(LinodeClient.delete).mockResolvedValue({});
   deleted.length = 0;
   updates.length = 0;
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -60,6 +66,62 @@ beforeEach(() => {
 });
 
 describe('destroyServer — billing settlement gates row deletion', () => {
+  it('keeps the mapping and does not end the meter when provider deletion is unconfirmed', async () => {
+    const { closeActiveBilling } = await import('@/config/billing-flow');
+    vi.mocked(LinodeClient.delete).mockRejectedValueOnce({ code: 'TIMEOUT' });
+    await mockDb();
+    expect(await destroyServer(42)).toMatchObject({ success: false, providerFailed: true });
+    expect(closeActiveBilling).not.toHaveBeenCalled();
+    expect(updates).toHaveLength(0);
+    expect(deleted).toHaveLength(0);
+  });
+
+  it('keeps an unlinked provider row for reconciliation', async () => {
+    await mockDb({ ...SERVER, linode_id: null });
+    expect(await destroyServer(42)).toMatchObject({ success: false, providerFailed: true });
+    expect(LinodeClient.delete).not.toHaveBeenCalled();
+    expect(deleted).toHaveLength(0);
+  });
+
+  it('treats an already absent instance as a successful delete', async () => {
+    const { closeActiveBilling } = await import('@/config/billing-flow');
+    vi.mocked(closeActiveBilling).mockResolvedValue(undefined);
+    vi.mocked(LinodeClient.delete).mockRejectedValueOnce({ code: 'NOT_FOUND' });
+    await mockDb();
+    expect(await destroyServer(42)).toEqual({ success: true });
+    expect(closeActiveBilling).toHaveBeenCalledOnce();
+    expect(deleted).toEqual([42]);
+  });
+
+  it('closes billing and retains the record if marking deletion failed', async () => {
+    const { closeActiveBilling } = await import('@/config/billing-flow');
+    vi.mocked(closeActiveBilling).mockResolvedValue(undefined);
+    await mockDb(SERVER, new Error('could not mark record'));
+    expect(await destroyServer(42)).toMatchObject({ success: true, cleanupPending: true });
+    expect(closeActiveBilling).toHaveBeenCalledOnce();
+    expect(deleted).toHaveLength(0);
+  });
+
+  it('uses the nonbillable error state on schemas without destroyed support', async () => {
+    const { closeActiveBilling } = await import('@/config/billing-flow');
+    vi.mocked(closeActiveBilling).mockResolvedValue(undefined);
+    await mockDb(SERVER, { code: '23514', message: 'violates check constraint "servers_status_check"' });
+    expect(await destroyServer(42)).toEqual({ success: true });
+    expect(updates[1]).toEqual({ status: 'error', billing_end: updates[0].billing_end });
+    expect(deleted).toEqual([42]);
+  });
+
+  it('retries cleanup of a destroyed record without deleting the provider twice or moving the cutoff', async () => {
+    const { closeActiveBilling } = await import('@/config/billing-flow');
+    vi.mocked(closeActiveBilling).mockResolvedValue(undefined);
+    await mockDb({ ...SERVER, status: 'destroyed', billing_end: '2026-08-01T12:00:00Z' });
+    expect(await destroyServer(42)).toEqual({ success: true });
+    expect(closeActiveBilling).toHaveBeenCalledOnce();
+    expect(LinodeClient.delete).not.toHaveBeenCalled();
+    expect(updates).toHaveLength(0);
+    expect(deleted).toEqual([42]);
+  });
+
   it('deletes the row once billing has settled', async () => {
     const { closeActiveBilling } = await import('@/config/billing-flow');
     vi.mocked(closeActiveBilling).mockResolvedValue(undefined as never);
@@ -159,7 +221,7 @@ describe('destroyServer — the real closeActiveBilling never deducts and always
     expect(deleted.length).toBe(1);
   });
 
-  it('a throwing v1 close still closes the meter, does not throw, and lets the row go', async () => {
+  it('a throwing v1 close still closes the meter and keeps the mapping for cleanup', async () => {
     await useRealCloseActiveBilling();
     const { BillingCredits } = await import('@/lib/billing/credits');
     const { closeMeter } = await import('@/lib/billing/meters');
@@ -169,12 +231,36 @@ describe('destroyServer — the real closeActiveBilling never deducts and always
 
     const res = await destroyServer(42);
 
-    // closeActiveBilling swallows the v1 failure so the meter still closes;
-    // a meter that outlives its resource is what charged one customer $4,629.91.
     expect(closeMeter).toHaveBeenCalledWith('compute', 'svc-abc');
     expect(Billing.deduct).not.toHaveBeenCalled();
     expect(res.success).toBe(true);
-    expect(res.message).toBeUndefined();
-    expect(deleted.length).toBe(1);
+    expect(res.cleanupPending).toBe(true);
+    expect(deleted.length).toBe(0);
+  });
+
+  it('retains the destroyed server if the real v2 close fails', async () => {
+    await useRealCloseActiveBilling();
+    const { BillingCredits } = await import('@/lib/billing/credits');
+    const { closeMeter } = await import('@/lib/billing/meters');
+    vi.mocked(BillingCredits.closeActiveCompute).mockResolvedValue(0);
+    vi.mocked(closeMeter).mockRejectedValueOnce(new Error('meter unavailable'));
+    await mockDb();
+    expect(await destroyServer(42)).toMatchObject({ success: true, cleanupPending: true });
+    expect(updates[0].status).toBe('destroyed');
+    expect(deleted).toHaveLength(0);
+  });
+
+  it('requires a registered v2 meter before Linode provisioning may release its hold', async () => {
+    const actual = await vi.importActual<typeof import('@/config/billing-flow')>('@/config/billing-flow');
+    const { openMeter } = await import('@/lib/billing/meters');
+    const { Billing } = await import('@/lib/supabase/queries/billing');
+    vi.mocked(openMeter).mockRejectedValueOnce(new Error('meter unavailable'));
+    await expect(actual.settleProvision({
+      reservation: { userId: 'user-1', reserved: 1 },
+      serviceId: 'svc-abc', serviceType: 'compute', initialCost: 0, hourlyRate: 1,
+      addActive: vi.fn(), requireMeter: true,
+    })).rejects.toThrow('meter unavailable');
+    expect(Billing.topup).not.toHaveBeenCalled();
+    expect(Billing.deduct).not.toHaveBeenCalled();
   });
 });

@@ -1,8 +1,8 @@
 /**
  * Billing v2 hourly sweep.
  *
- * Charges one hour of usage for every open meter in billing.service_meters by
- * calling billing.charge_service_hour, which is idempotent per
+ * Charges one hour using historical compute intervals and open meters for
+ * the other services. Calls billing.charge_service_hour, idempotent per
  * (service_type, service_id, hour).
  *
  * WHY THIS LIVES IN THE REPO
@@ -54,6 +54,8 @@
  */
 
 import os from "node:os";
+import { computeHourEligibility } from "./compute-hour.ts";
+import { loadComputeHistory, type HistoricalCompute } from "./compute-history.ts";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 // ── Service registry ─────────────────────────────────────────────────────
@@ -239,6 +241,7 @@ const SERVICES: Record<string, ServiceSpec> = {
 
 interface Args {
   apply: boolean;
+  namedPeriod: boolean;
   period: Date;
   serviceFilter: string | null;
   verbose: boolean;
@@ -267,13 +270,13 @@ function parseArgs(argv: string[]): Args {
 
   const sIdx = argv.indexOf("--service");
   const serviceFilter = sIdx !== -1 ? (argv[sIdx + 1] ?? null) : null;
-  if (serviceFilter && !SERVICES[serviceFilter]) {
+  if (sIdx !== -1 && (!serviceFilter || !Object.hasOwn(SERVICES, serviceFilter))) {
     throw new Error(
       `--service ${serviceFilter} is not a known service. Known: ${Object.keys(SERVICES).join(", ")}`
     );
   }
 
-  return { apply, period, serviceFilter, verbose };
+  return { apply, period, serviceFilter, verbose, namedPeriod: pIdx !== -1 };
 }
 
 // ── Meter loading ────────────────────────────────────────────────────────
@@ -287,6 +290,7 @@ interface Meter {
   units: number;
   status: string;
   started_at: string;
+  historical?: HistoricalCompute;
 }
 
 /**
@@ -298,8 +302,9 @@ interface Meter {
  */
 const PAGE = 1000;
 
-async function loadOpenMeters(db: SupabaseClient, filter: string | null): Promise<Meter[]> {
+async function loadOpenMeters(db: SupabaseClient, filter: string | null, excludeCompute: boolean): Promise<Meter[]> {
   const all: Meter[] = [];
+  if (excludeCompute && filter === "compute") return all;
   for (let from = 0; ; from += PAGE) {
     let q = db.schema("billing").from("service_meters")
       .select("id, service_type, service_id, user_id, plan_key, units, status, started_at")
@@ -308,6 +313,7 @@ async function loadOpenMeters(db: SupabaseClient, filter: string | null): Promis
       .order("id", { ascending: true })
       .range(from, from + PAGE - 1);
     if (filter) q = q.eq("service_type", filter);
+    if (excludeCompute) q = q.neq("service_type", "compute");
 
     const { data, error } = await q;
     if (error) throw new Error(`could not load meters: ${error.message}`);
@@ -374,7 +380,7 @@ type Outcome =
   | "charged" | "charged-free" | "already-charged" | "insufficient" | "zero-cost"
   | "no-price" | "invalid-amount"
   | "would-charge"          // dry run
-  | "skipped-not-billable"  // known non-billable status
+  | "skipped-not-billable"  // known non-billable status or before the VM meter opened
   | "PROBLEM-no-resource"   // meter outlived its resource
   | "PROBLEM-unknown-status"
   | "PROBLEM-error";
@@ -425,9 +431,37 @@ async function main(): Promise<number> {
     console.log("[sweep] dry run — no money will move. Pass --apply to charge.");
   }
 
-  const meters = await loadOpenMeters(db, args.serviceFilter);
-  if (meters.length === 0) {
+  let history: HistoricalCompute[] | null = null;
+  const lines: Line[] = [];
+  if (!args.serviceFilter || args.serviceFilter === "compute") {
+    try {
+      history = await loadComputeHistory(db, args.period, !args.namedPeriod);
+      if (history === null) {
+        console.warn("[sweep] compute history migration unavailable, scheduled run using open meters only");
+      }
+    } catch (error) {
+      // A broken compute read must neither silently fall back to today's
+      // inventory nor prevent other independently metered services from billing.
+      history = [];
+      lines.push({
+        meter: { id: "", service_type: "compute", service_id: "", user_id: "", plan_key: "",
+          units: 0, status: "unknown", started_at: "" },
+        outcome: "PROBLEM-error",
+        detail: error instanceof Error ? error.message : "Could not verify compute history",
+      });
+    }
+  }
+  const meters = await loadOpenMeters(db, args.serviceFilter, history !== null);
+  for (const row of history ?? []) {
+    meters.push({
+      id: row.meter_id, service_type: "compute", service_id: row.service_id,
+      user_id: row.user_id, plan_key: row.plan_key, units: row.units, status: row.meter_status,
+      started_at: row.meter_started_at, historical: row,
+    });
+  }
+  if (meters.length === 0 && lines.length === 0) {
     console.log("[sweep] no open meters");
+    if (args.serviceFilter) return 0;
     // Inference settlement does not depend on a meter being open, so it still
     // runs. Recorded too: "the sweep ran and found nothing" and "the sweep
     // did not run" must not look the same from outside.
@@ -489,8 +523,6 @@ async function main(): Promise<number> {
     byService.get(m.service_type)!.push(m);
   }
 
-  const lines: Line[] = [];
-
   for (const [serviceType, group] of byService) {
     const spec = SERVICES[serviceType];
     if (!spec) {
@@ -505,7 +537,11 @@ async function main(): Promise<number> {
 
     let resources: Map<string, Record<string, unknown>>;
     try {
-      resources = await loadResources(db, spec, group.map((m) => m.service_id));
+      resources = serviceType === "compute" && history !== null
+        ? new Map(history.map(row => [row.service_id, {
+            status: row.resource_status, hourly_cost: row.hourly_cost,
+          }]))
+        : await loadResources(db, spec, group.map((m) => m.service_id));
     } catch (e) {
       for (const m of group) {
         lines.push({ meter: m, outcome: "PROBLEM-error", detail: e instanceof Error ? e.message : String(e) });
@@ -514,6 +550,23 @@ async function main(): Promise<number> {
     }
 
     for (const meter of group) {
+      const decision = meter.historical?.decision;
+      if (decision && decision.state !== "eligible") {
+        lines.push({ meter, outcome: decision.state === "review" ? "PROBLEM-error" : "skipped-not-billable",
+          detail: decision.reason });
+        continue;
+      }
+      if (meter.service_type === "compute") {
+        const eligibility = computeHourEligibility(meter.started_at, args.period);
+        if (eligibility !== "eligible") {
+          lines.push({
+            meter,
+            outcome: eligibility === "invalid" ? "PROBLEM-error" : "skipped-not-billable",
+            detail: eligibility === "invalid" ? "Invalid VM meter start" : "Period ended before the VM meter opened",
+          });
+          continue;
+        }
+      }
       const res = resources.get(meter.service_id);
 
       if (!res) {
@@ -634,6 +687,9 @@ async function main(): Promise<number> {
     }
   }
 
+  // A scoped repair must never settle another service's wallet activity
+  // or reset the watchdog's last complete sweep timestamp.
+  if (args.serviceFilter) return report(lines, args);
   const settlement = await settleInference(db, args);
   const code = Math.max(report(lines, args), reportSettlement(settlement, args));
   await recordRun(db, args, lines, startedAt, settlement);

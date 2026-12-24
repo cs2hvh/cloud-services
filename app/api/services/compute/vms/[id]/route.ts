@@ -174,7 +174,7 @@ export async function DELETE(_req: NextRequest, ctx: Ctx) {
   const supabase = await createWorkerClient();
   const { data: server, error: serverErr } = await supabase
     .from("servers")
-    .select("id, vmid, node, ip, location, owner_id, owner_email, name, status")
+    .select("id, vmid, node, ip, location, owner_id, owner_email, name, status, billing_end")
     .eq("id", serverId)
     .maybeSingle();
 
@@ -186,15 +186,30 @@ export async function DELETE(_req: NextRequest, ctx: Ctx) {
     return Response.json({ ok: false, error: "Not authorized" }, { status: 403 });
   }
 
-  // Tear down the VM, settle billing (prorate the final hour + remove the
-  // active_compute meter), and delete the record. Shared with the billing
-  // grace-expiry path (lib/services/compute/server-lifecycle.ts).
-  const result = await destroyServer(serverId);
+  // Shared with the public API and the billing grace-expiry path.
+  const result = await destroyServer(serverId, { customerId: user.id });
   if (!result.success) {
+    if (result.guardError) {
+      return Response.json(
+        { ok: false, code: result.guardError, error: result.message },
+        { status: result.guardError === "PROTECTION_UNAVAILABLE" ? 503 : 409 }
+      );
+    }
     console.error("[VM Delete] teardown failed:", result.message);
+    if (result.providerFailed) {
+      return Response.json(
+        { ok: false, error: "We couldn't confirm server deletion. Refresh the server status before trying again." },
+        { status: 502 }
+      );
+    }
     return Response.json({ ok: false, error: "Failed to delete server" }, { status: 500 });
   }
 
+  const response = Response.json({
+    ok: true,
+    ...(result.cleanupPending && { cleanupPending: true, message: result.message }),
+  });
+  if (result.alreadyGone || server.status === "destroyed" || server.billing_end) return response;
   // Confirm to the owner their server was deleted (fire-and-forget, never throws).
   await sendServiceEventEmail({
     userEmail: server.owner_email,
@@ -205,5 +220,5 @@ export async function DELETE(_req: NextRequest, ctx: Ctx) {
     actionPath: "/dashboard/services/compute/vps",
   });
 
-  return Response.json({ ok: true });
+  return response;
 }

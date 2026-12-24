@@ -6,7 +6,7 @@
 // excluded by the catalog module (sold via the GPU service instead).
 import { withV1Auth, v1Error, v1Ok } from "@/lib/api/v1-middleware";
 import { createWorkerClient } from "@/lib/supabase/server";
-import { getLinodeCatalog, resolveLinodePlanPrice } from "@/lib/pricing/linode-catalog";
+import { capacityByRegion, getLinodeCatalog, planGeneration, resolveLinodePlanPrice } from "@/lib/pricing/linode-catalog";
 import { formatPlanLabel } from "@/lib/pricing/plan-display";
 
 export const GET = withV1Auth("compute:types:list", async () => {
@@ -19,6 +19,7 @@ export const GET = withV1Auth("compute:types:list", async () => {
         const base = resolveLinodePlanPrice(plan, "");
         return {
           id: plan.id,
+          generation: planGeneration(plan.id),
           // Upstream labels are the provider's product names ("Linode 2GB") —
           // same rewrite the dashboard applies, since this API is customer-facing.
           label: formatPlanLabel(plan.label),
@@ -35,12 +36,14 @@ export const GET = withV1Auth("compute:types:list", async () => {
             backups_monthly: base.backupsMonthlyUSD,
           },
           // Regions where the customer price differs from the base price.
-          region_prices: plan.regionPrices.map((rp) => {
+          region_prices: plan.regionPrices.filter(rp => catalog.regions.some(region => region.id === rp.id)).map((rp) => {
             const regional = resolveLinodePlanPrice(plan, rp.id);
             return {
               region: rp.id,
               hourly: regional.hourlyUSD,
               monthly: regional.monthlyUSD,
+              backups_hourly: regional.backupsHourlyUSD,
+              backups_monthly: regional.backupsMonthlyUSD,
             };
           }),
         };
@@ -51,6 +54,8 @@ export const GET = withV1Auth("compute:types:list", async () => {
       data: types,
       meta: {
         total: types.length,
+        availability: capacityByRegion(catalog),
+        availability_checked_at: Object.fromEntries(catalog.regions.map(r => [r.id, r.availabilityCheckedAt ?? null])),
       },
     });
   } catch (e) {

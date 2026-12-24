@@ -11,6 +11,9 @@ import { z } from "zod";
 
 const LABEL_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,62}[a-zA-Z0-9]$/;
 
+export const MAX_VMS_PER_USER = 25;
+export const ACTIVE_VM_STATUSES = ["provisioning", "running", "stopped", "suspended"];
+
 const labelSchema = z
   .string()
   .min(3, "Label must be at least 3 characters")
@@ -37,11 +40,30 @@ export const createComputeInstanceSchema = z.object({
   label: labelSchema,
   region: z.string().min(1, "region is required"),
   type: z.string().min(1, "type is required"),
-  image: z.string().min(1, "image is required"),
-  root_pass: rootPassSchema,
+  image: z.string().min(1, "image is required").optional(),
+  root_pass: rootPassSchema.optional(),
+  backup_source: z.object({
+    server_id: z.number().int().positive().safe(),
+    backup_id: z.number().int().positive().safe(),
+  }).strict().optional(),
   ssh_key_ids: sshKeyIdsSchema,
   backups_enabled: z.boolean().optional(),
   disk_encryption: z.boolean().optional(),
+  user_data: z.string()
+    .refine((value) => value.trim().length > 0 && !value.includes("\0"), "Enter non-empty cloud-init text without null characters.")
+    .optional(),
+  expected_hourly_usd: z.number().finite().positive().optional(),
+}).superRefine((input, ctx) => {
+  if (input.backup_source) {
+    for (const field of ["image", "root_pass", "ssh_key_ids", "user_data"] as const) {
+      if (input[field] !== undefined) {
+        ctx.addIssue({ code: "custom", path: [field], message: "A backup restores its own operating system and login settings. Omit image, password, SSH keys and cloud-init." });
+      }
+    }
+  } else {
+    if (!input.image) ctx.addIssue({ code: "custom", path: ["image"], message: "image is required" });
+    if (!input.root_pass) ctx.addIssue({ code: "custom", path: ["root_pass"], message: "root_pass is required" });
+  }
 });
 
 export type CreateComputeInstancePayload = z.infer<typeof createComputeInstanceSchema>;

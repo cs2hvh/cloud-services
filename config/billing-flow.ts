@@ -140,16 +140,21 @@ export async function closeActiveBilling({
   serviceId,
   serviceType,
   closeActive,
+  requireClosure = false,
 }: {
   userId: string;
   serviceId: string;
   serviceType: "database" | "kubernetes" | "objectspace" | "spectrum" | "platform_apps" | "gpu_pod" | "inference_vector" | "compute" | "custom_image";
   closeActive: () => Promise<number>;
+  /** Keep the owning resource traceable until BOTH close attempts succeed. */
+  requireClosure?: boolean;
 }): Promise<void> {
   let v1Estimate = 0;
+  let legacyFailed = false;
   try {
     v1Estimate = await closeActive();
   } catch (e) {
+    legacyFailed = true;
     // A failed v1 close must not stop the v2 meter from closing below; a meter
     // that outlives its resource is what charged one customer $4,629.91 for a
     // deleted bucket.
@@ -160,7 +165,9 @@ export async function closeActiveBilling({
     await closeMeter(serviceType as MeteredService, serviceId);
   } catch (meterErr) {
     console.error("[closeActiveBilling] v2 meter close failed:", meterErr);
+    if (requireClosure) throw meterErr;
   }
+  if (requireClosure && legacyFailed) throw new Error("Legacy billing cleanup failed");
 
   if (v1Estimate > 0) {
     console.log(
@@ -192,9 +199,17 @@ const roundCurrency = (n: number): number => Math.round(n * 1e6) / 1e6;
 
 export type ServiceType = PostProvisionBillingArgs["serviceType"];
 
+// Optional durable one-hour compute reservation. The associated RPC records
+// the amount and makes its release idempotent. Other services are unchanged.
+export interface ProvisionHold {
+  reserve(amount: number): Promise<"held" | "insufficient" | "duplicate">;
+  finish(outcome: "completed" | "failed" | "review"): Promise<void>;
+}
+
 export interface ProvisionReservation {
   userId: string;
   reserved: number;
+  hold?: ProvisionHold;
 }
 
 // Atomic concurrency gate: silently hold (setup + 1h) before provisioning.
@@ -203,10 +218,26 @@ export async function reserveProvision(params: {
   userId: string;
   initialCost: number;
   hourlyRate: number;
-}): Promise<{ ok: boolean; balance?: number; reservation: ProvisionReservation }> {
+  hold?: ProvisionHold;
+}): Promise<{ ok: boolean; reason?: "duplicate" | "unavailable"; balance?: number; reservation: ProvisionReservation }> {
   const reserved = roundCurrency(
     Math.max(params.initialCost, 0) + Math.max(params.hourlyRate, 0) * RESERVE_HOURS
   );
+  if (params.hold) {
+    const empty = { userId: params.userId, reserved: 0 };
+    if (params.initialCost !== 0 || !Number.isFinite(reserved) || reserved <= 0) {
+      return { ok: false, reason: "unavailable", reservation: empty };
+    }
+    try {
+      const result = await params.hold.reserve(reserved);
+      if (result === "held") return { ok: true, reservation: { userId: params.userId, reserved, hold: params.hold } };
+      if (result === "insufficient") return { ok: false, reservation: empty };
+      return { ok: false, reason: "duplicate", reservation: empty };
+    } catch {
+      // An interrupted RPC may have committed. Never debit using a fallback.
+      return { ok: false, reason: "unavailable", reservation: empty };
+    }
+  }
   if (reserved <= 0) {
     return { ok: true, reservation: { userId: params.userId, reserved: 0 } };
   }
@@ -222,11 +253,13 @@ export async function reserveProvision(params: {
 // Refund a reservation that was never settled (provisioning failed/aborted).
 // Safe to call on the zero reservation (no-op). Must never throw.
 export async function releaseProvision(
-  reservation: ProvisionReservation | undefined
+  reservation: ProvisionReservation | undefined,
+  outcome: "failed" | "review" = "failed"
 ): Promise<void> {
   if (!reservation || reservation.reserved <= 0) return;
   try {
-    await Billing.topup(reservation.userId, reservation.reserved);
+    if (reservation.hold) await reservation.hold.finish(outcome);
+    else await Billing.topup(reservation.userId, reservation.reserved);
   } catch (error) {
     console.error(
       "[releaseProvision] CRITICAL: failed to refund unsettled reservation",
@@ -243,6 +276,8 @@ export async function releaseProvision(
 // transient 1h hold release and the setup-transaction record are best-effort.
 export async function settleProvision(params: {
   reservation: ProvisionReservation;
+  /** A caller with provider rollback can fail provisioning on a missing v2 meter. */
+  requireMeter?: boolean;
   initialCost: number;
   hourlyRate: number;
   serviceId: string;
@@ -268,15 +303,8 @@ export async function settleProvision(params: {
     hourlyRate: params.hourlyRate,
   });
 
-  // Billing v2 shadow meter, opened HERE rather than at each of the twelve
-  // call sites that provision something. Wiring this per-service was the first
-  // attempt and it covered two of ten — every service already funnels through
-  // this function, so doing it once is both complete and impossible to forget
-  // when the eleventh service is added.
-  //
-  // v2 charges nothing until scripts/billing/sweep.ts is run with --apply, so
-  // running both meters in parallel cannot double-bill. That overlap is the
-  // point: it is what makes the pre-cutover comparison possible.
+  // The hourly sweep reads the v2 meter. Callers with compensating teardown
+  // must confirm that registration before releasing the reserve.
   try {
     await openMeter({
       serviceType: params.serviceType as MeteredService,
@@ -286,16 +314,16 @@ export async function settleProvision(params: {
       units: params.units,
     });
   } catch (meterErr) {
-    // Never fail a provision for the shadow meter. v1 is still the system of
-    // record until cutover; the v2 sweep reports anything that went missing.
     console.error("[settleProvision] v2 meter open failed:", meterErr);
+    if (params.requireMeter) throw meterErr;
   }
 
   // Meter is live — from here we must NOT throw. Release the transient hour-hold.
   const hourHold = roundCurrency(Math.max(params.hourlyRate, 0) * RESERVE_HOURS);
   if (hourHold > 0) {
     try {
-      await Billing.topup(reservation.userId, hourHold);
+      if (reservation.hold) await reservation.hold.finish("completed");
+      else await Billing.topup(reservation.userId, hourHold);
     } catch (error) {
       console.error(
         "[settleProvision] failed to release transient hour-hold (customer over-held ~1h):",

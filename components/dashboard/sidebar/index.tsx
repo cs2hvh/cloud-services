@@ -27,6 +27,7 @@ import {
     type LucideIcon,
 } from "lucide-react";
 
+import { networkPage, networkPages } from "@/lib/services/networking/navigation";
 import { Tables } from "@/lib/supabase/types";
 import {
     ActivityIcon,
@@ -236,12 +237,13 @@ function GroupRow({
     badge?: React.ReactNode;
 }) {
     const Icon = group.icon;
-    const active = pathname.startsWith(group.href);
+    const active = pathname.startsWith(group.href) || group.children.some(child => !isSectionHeader(child) && isActive(pathname, child));
     return (
         <div>
             <button
                 type="button"
                 onClick={onToggle}
+                aria-expanded={expanded}
                 className={`group relative flex w-full items-center gap-2.5 px-2.5 py-1.5 text-[13px] rounded-[5px] transition-all duration-150 ${
                     active
                         ? "bg-white text-[#0a0b0e] font-medium shadow-sm"
@@ -296,6 +298,7 @@ export function AppSidebar({ projects, user }: AppSidebarProps) {
 
     const [projectsExpanded, setProjectsExpanded] = useState(true);
     const [computeExpanded, setComputeExpanded] = useState(pathname.startsWith("/dashboard/services/compute"));
+    const [networkExpanded, setNetworkExpanded] = useState(Boolean(networkPage(pathname)));
     const [gpuExpanded, setGpuExpanded] = useState(pathname.startsWith("/dashboard/services/gpu"));
     const [gameExpanded, setGameExpanded] = useState(pathname.startsWith("/dashboard/services/game"));
     const [aiAgentsExpanded, setAiAgentsExpanded] = useState(pathname.startsWith("/dashboard/services/ai-agents"));
@@ -308,6 +311,7 @@ export function AppSidebar({ projects, user }: AppSidebarProps) {
 
     useEffect(() => {
         if (pathname.startsWith("/dashboard/services/compute")) setComputeExpanded(true);
+        if (networkPage(pathname)) setNetworkExpanded(true);
         if (pathname.startsWith("/dashboard/services/gpu")) setGpuExpanded(true);
         if (pathname.startsWith("/dashboard/services/game")) setGameExpanded(true);
         if (pathname.startsWith("/dashboard/services/ai-agents")) setAiAgentsExpanded(true);
@@ -339,6 +343,15 @@ export function AppSidebar({ projects, user }: AppSidebarProps) {
             { label: "Virtual Servers", href: "/dashboard/services/compute/vps", icon: Server, matchPrefix: true },
             { label: "Bare Metal", href: "/dashboard/services/compute/bare-metal", icon: HardDrive, matchPrefix: true },
         ],
+    };
+
+    const networkGroup: NavGroup = {
+        label: "Networking",
+        icon: Globe,
+        href: networkPages[0].href,
+        children: networkPages.map(({ label, href }, index) => ({
+            label, href, icon: [Globe, Server, ShieldCheck, ArrowRightLeft][index], matchPrefix: index > 0,
+        })),
     };
 
     const gpuGroup: NavGroup = {
@@ -426,7 +439,7 @@ export function AppSidebar({ projects, user }: AppSidebarProps) {
         { label: "Kubernetes", href: "/dashboard/services/kubernetes", icon: KubernetesIcon, matchPrefix: true },
         { label: "Object Storage", href: "/dashboard/services/object-storage", icon: Archive, matchPrefix: true },
         { label: "DDoS Protection", href: "/dashboard/services/network-ddos", icon: Shield, matchPrefix: true },
-        // Firewall hidden for now — re-add when the service ships.
+
     ];
 
     const support: NavItem[] = [
@@ -571,6 +584,7 @@ export function AppSidebar({ projects, user }: AppSidebarProps) {
                     <SectionLabel>Services</SectionLabel>
                     <div className="space-y-0.5">
                         <GroupRow group={computeGroup} pathname={pathname} expanded={computeExpanded} onToggle={() => setComputeExpanded((p) => !p)} />
+                        <GroupRow group={networkGroup} pathname={pathname} expanded={networkExpanded} onToggle={() => setNetworkExpanded(p => !p)} />
                         <GroupRow
                             group={gpuGroup}
                             pathname={pathname}

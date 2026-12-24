@@ -93,11 +93,17 @@ export const DELETE = withV1Auth("compute:delete", async (_req, auth, context) =
   const { error } = await v1LoadOwnedInstance(supabase, instanceId!, auth.userId, "delete");
   if (error) return error;
 
-  // Tears down the provider resource (Linode instance or Proxmox VM), settles
-  // billing (prorated final hour + meter removal), and deletes the record.
-  const result = await destroyServer(instanceId!);
+  // Deletion and meter cleanup share the dashboard implementation.
+  const result = await destroyServer(instanceId!, { customerId: auth.userId });
   if (!result.success) {
+    if (result.guardError) {
+      return v1Error(result.guardError, result.guardError === "PROTECTION_UNAVAILABLE" ? 503 : 409,
+        result.message ?? "Cannot confirm deletion protection.");
+    }
     console.error("[v1/compute:delete] teardown failed:", result.message);
+    if (result.providerFailed) {
+      return v1Error("PROVIDER_ERROR", 502, "Unable to confirm instance deletion. Check its status before retrying.");
+    }
     return v1Error("DELETE_FAILED", 500, "Failed to delete instance");
   }
 
@@ -105,6 +111,7 @@ export const DELETE = withV1Auth("compute:delete", async (_req, auth, context) =
     data: {
       id: instanceId,
       deleted: true,
+      ...(result.cleanupPending && { cleanup_pending: true, message: result.message }),
     },
   });
 });

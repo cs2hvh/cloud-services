@@ -42,68 +42,62 @@ export default function VPSFormLoader() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const fetchOptions = async (retryCount = 0) => {
-      const MAX_RETRIES = 3;
-      const RETRY_DELAY = Math.pow(2, retryCount) * 1000;
+  const [attempt, setAttempt] = useState(0);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+
+    async function fetchOptions(retryCount = 0) {
       try {
         const res = await fetch("/api/services/compute/options", {
-          cache: "no-store",
+          cache: "no-store", signal: controller.signal,
         });
-
-        if (!res.ok) {
-          throw new Error("Unable to load server options");
-        }
-
+        if (!res.ok) throw new Error("Unable to load server options");
         const data = await res.json();
-
-        if (data.ok && data.data) {
-          setOptions(data.data);
-          setError(null);
+        if (!data.ok || !data.data) throw new Error("Missing server options");
+        if (controller.signal.aborted) return;
+        setOptions(data.data);
+        setLoading(false);
+      } catch {
+        if (controller.signal.aborted) return;
+        if (retryCount < 3) {
+          timer = setTimeout(() => void fetchOptions(retryCount + 1), 2 ** retryCount * 1000);
         } else {
-          throw new Error(data.error || "Unable to load server options");
-        }
-      } catch (err) {
-        console.error("Error fetching compute options:", err);
-
-        if (retryCount < MAX_RETRIES) {
-          setTimeout(() => fetchOptions(retryCount + 1), RETRY_DELAY);
-        } else {
-          setError("We're having trouble loading server options. Please refresh the page or try again later.");
-        }
-      } finally {
-        if (retryCount === 0 || retryCount === MAX_RETRIES) {
+          setError("Unable to load the deployment catalog.");
           setLoading(false);
         }
       }
-    };
+    }
 
-    fetchOptions();
-  }, []);
+    void fetchOptions();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [attempt]);
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-20">
-        <LoadingSpinner />
+      <div className="vm-page" role="status">
+        <div className="flex items-center gap-3 py-8 text-sm text-zinc-400">
+          <LoadingSpinner />Loading server options…
+        </div>
       </div>
     );
   }
 
-  if (error) {
+  if (error || !options?.regions?.length) {
     return (
-      <div className="border border-red-500/20 bg-red-500/[0.06] px-5 py-5">
-        <p className="text-sm font-semibold text-red-400">Unable to load server options</p>
-        <p className="mt-1 text-sm text-white/45">Please refresh the page or try again later. If the problem persists, contact support.</p>
-      </div>
-    );
-  }
-
-  if (!options?.regions || options.regions.length === 0) {
-    return (
-      <div className="border border-amber-500/20 bg-amber-500/[0.06] px-5 py-5">
-        <p className="text-sm font-semibold text-amber-400">No regions available</p>
-        <p className="mt-1 text-sm text-white/45">No active servers available. Please contact support.</p>
+      <div className="vm-page">
+        <div className="vm-panel flex flex-wrap items-center justify-between gap-4 p-5" role="alert">
+          <div>
+            <h1 className="vm-section-title">{error || "No regions available"}</h1>
+            <p className="mt-1 text-sm text-zinc-400">Try again or contact support if the problem continues.</p>
+          </div>
+          <button type="button" className="vm-command"
+            onClick={() => { setLoading(true); setError(null); setAttempt(n => n + 1); }}>Retry</button>
+        </div>
       </div>
     );
   }

@@ -1,560 +1,106 @@
 'use client';
-import { useState } from "react";
-import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Button } from "@/components/ui/button";
-import {
-  CheckCircle2,
-  ChevronRight,
-  Shield,
-  Loader2,
-  Server,
-  // Network,
-} from "lucide-react";
-import { Input } from "@/components/ui/input";
-// import { Checkbox } from "@/components/ui/checkbox";
-import { toast } from "sonner";
-import {
-  Card,
-  CardContent,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Separator } from "@/components/ui/separator";
-import Link from "next/link";
 
-interface FirewallRule {
-  id: string;
-  name: string;
-  action: 'ALLOW' | 'DENY';
-  protocol: 'TCP' | 'UDP' | 'BOTH';
-  port: string;
-  sourceIP: string;
-  description: string;
+import Link from 'next/link';
+import { useState } from 'react';
+import type { Inventory, MachineSummary } from '@/lib/services/networking/firewalls/policy';
+
+import { api, root, Pending, useInventory } from './client';
+
+function state(row: MachineSummary) {
+  if (!row.policy) return row.included ? 'Eligible' : 'Setup required';
+  return row.policy.state !== 'active' ? 'Review' : row.policy.enabled ? 'Enabled' : 'Disabled';
 }
 
-
-interface userServers {
-  id: string;
-  name: string;
-  ip: string;
-  type: 'TCP' | 'UDP' | 'BOTH';
-  
-}
-
-// Mock servers - in real app, this would come from API
-const userServers: userServers[] = [
-  // This will be populated from actual user servers (VPS/Dedicated) from the backend
-  // Only show servers if user actually has them
-];
-
-// Common port templates
-const portTemplates = [
-  { name: 'SSH', port: '22', protocol: 'TCP', description: 'Secure Shell access' },
-  { name: 'HTTP', port: '80', protocol: 'TCP', description: 'Web server HTTP' },
-  { name: 'HTTPS', port: '443', protocol: 'TCP', description: 'Web server HTTPS' },
-  { name: 'MySQL', port: '3306', protocol: 'TCP', description: 'MySQL database' },
-  { name: 'PostgreSQL', port: '5432', protocol: 'TCP', description: 'PostgreSQL database' },
-  { name: 'FTP', port: '21', protocol: 'TCP', description: 'File Transfer Protocol' },
-  { name: 'SMTP', port: '587', protocol: 'TCP', description: 'Email SMTP' },
-  { name: 'DNS', port: '53', protocol: 'BOTH', description: 'Domain Name System' },
-];
-
-const FirewallRuleCreate = () => {
-  const [currentStep, setCurrentStep] = useState(1);
-  const [isLoading, setIsLoading] = useState(false);
-  
-  // Form state
-  const [selectedServer, setSelectedServer] = useState<string>('');
-  const [ruleName, setRuleName] = useState('');
-  const [rules, setRules] = useState<FirewallRule[]>([]);
-
-  const addRule = () => {
-    const newRule: FirewallRule = {
-      id: `rule-${Date.now()}`,
-      name: '',
-      action: 'ALLOW',
-      protocol: 'TCP',
-      port: '',
-      sourceIP: '0.0.0.0/0',
-      description: ''
-    };
-    setRules([...rules, newRule]);
-  };
-
-  const removeRule = (id: string) => {
-    setRules(rules.filter(rule => rule.id !== id));
-  };
-
-  const updateRule = (id: string, field: keyof FirewallRule, value: string) => {
-    setRules(rules.map(rule => 
-      rule.id === id ? { ...rule, [field]: value } : rule
-    ));
-  };
-
-  const applyTemplate = (ruleId: string, template: typeof portTemplates[0]) => {
-    updateRule(ruleId, 'name', template.name);
-    updateRule(ruleId, 'port', template.port);
-    updateRule(ruleId, 'protocol', template.protocol as 'TCP' | 'UDP' | 'BOTH');
-    updateRule(ruleId, 'description', template.description);
-  };
-
-  const validateRules = () => {
-    if (rules.length === 0) {
-      toast.error('Please add at least one firewall rule');
-      return false;
-    }
-
-    for (const rule of rules) {
-      if (!rule.name.trim()) {
-        toast.error('Please enter a name for all rules');
-        return false;
-      }
-      if (!rule.port.trim()) {
-        toast.error('Please specify ports for all rules');
-        return false;
-      }
-      if (!rule.sourceIP.trim()) {
-        toast.error('Please specify source IP for all rules');
-        return false;
-      }
-    }
-    return true;
-  };
-
-  const handleNextStep = () => {
-    if (currentStep === 1 && !selectedServer) {
-      toast.error('Please select a server');
-      return;
-    }
-    if (currentStep === 2 && !ruleName.trim()) {
-      toast.error('Please enter a rule set name');
-      return;
-    }
-    if (currentStep === 3 && !validateRules()) {
-      return;
-    }
-    
-    if (currentStep < 4) {
-      setCurrentStep(currentStep + 1);
-    }
-  };
-
-  const handlePrevStep = () => {
-    if (currentStep > 1) {
-      setCurrentStep(currentStep - 1);
-    }
-  };
-
-  const onSubmit = async () => {
-    setIsLoading(true);
-    try {
-      // Here you would make the API call to apply firewall rules
-      await new Promise(resolve => setTimeout(resolve, 2000)); // Simulate API call
-      toast.success('Firewall rules applied successfully!');
-      // Redirect to firewall dashboard
-    } catch {
-      toast.error('Failed to apply firewall rules. Please try again.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const steps = [
-    { id: 1, name: "Server" },
-    { id: 2, name: "Name" },
-    { id: 3, name: "Rules" },
-    { id: 4, name: "Review" },
-  ];
-
-  const selectedServerData = userServers.find(s => s.id === selectedServer);
-
-  return (
-    <div className="py-4">
-      {/* Progress Steps */}
-      <div className="mb-8">
-        <div className="flex justify-between mb-2">
-          {steps.map((step, index) => (
-            <div key={step.id} className="flex-1 flex flex-col items-center">
-              <div className="flex items-center w-full">
-                <div
-                  className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors duration-300 ${
-                    currentStep > step.id ? "bg-blue-600 text-white" : 
-                    currentStep === step.id ? "bg-blue-500 text-white" : "bg-white/10 text-white/50"
-                  }`}
-                >
-                  {currentStep > step.id ? <CheckCircle2 size={16} /> : step.id}
-                </div>
-                {index < steps.length - 1 && (
-                  <div className={`flex-1 h-0.5 transition-colors duration-300 ${
-                    currentStep > step.id ? 'bg-blue-600' : 'bg-white/10'
-                  }`}></div>
-                )}
-              </div>
-              <p className={`mt-2 text-xs ${currentStep >= step.id ? 'text-white' : 'text-white/50'}`}>{step.name}</p>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        {/* Main Form */}
-        <div className="lg:col-span-2 space-y-6">
-          {/* Step 1: Server Selection */}
-          {currentStep === 1 && (
-            <Card className="bg-white/5 border-white/10">
-              <CardHeader>
-                <CardTitle className="text-white">Select Server</CardTitle>
-              </CardHeader>
-              <CardContent>
-                {userServers.length > 0 ? (
-                  <RadioGroup value={selectedServer} onValueChange={setSelectedServer} className="grid grid-cols-1 gap-4">
-                    {userServers.map((server) => (
-                      <div key={server.id}>
-                        <RadioGroupItem value={server.id} id={server.id} className="peer sr-only" />
-                        <Label htmlFor={server.id} className="flex items-center gap-4 p-4 bg-white/10 rounded-lg border-2 border-transparent cursor-pointer transition-all peer-data-[state=checked]:border-blue-500 hover:bg-white/15">
-                          <Server className="w-8 h-8 text-blue-400" />
-                          <div className="flex-1">
-                            <div className="font-semibold text-white">{server.name}</div>
-                            <div className="text-sm text-white/60">{server.type} • {server.ip}</div>
-                          </div>
-                        </Label>
-                      </div>
-                    ))}
-                  </RadioGroup>
-                ) : (
-                  <div className="text-center py-8">
-                    <Server className="w-12 h-12 text-white/30 mx-auto mb-4" />
-                    <h3 className="text-lg font-medium text-white mb-2">No Servers Available</h3>
-                    <p className="text-white/60 text-center mb-4">
-                      You need to have VPS or dedicated servers to configure firewall rules.
-                    </p>
-                    <Button asChild>
-                      <Link href="/dashboard/services/compute/vps/new" className="bg-white text-black hover:bg-gray-200">
-                        Deploy a VPS
-                      </Link>
-                    </Button>
-                  </div>
-                )}
-                <p className="text-xs text-white/60 mt-4">
-                  Select the server you want to configure firewall rules for
-                </p>
-              </CardContent>
-              <CardFooter className="flex justify-end">
-                <Button 
-                  onClick={handleNextStep} 
-                  disabled={userServers.length === 0 || !selectedServer}
-                  className="cursor-pointer bg-white text-black rounded-md hover:bg-white/90"
-                >
-                  Next <ChevronRight size={16} className="ml-2" />
-                </Button>
-              </CardFooter>
-            </Card>
-          )}
-
-          {/* Step 2: Rule Set Name */}
-          {currentStep === 2 && (
-            <Card className="bg-white/5 border-white/10">
-              <CardHeader>
-                <CardTitle className="text-white">Firewall Rule Set Name</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <Input
-                  value={ruleName}
-                  onChange={(e) => setRuleName(e.target.value)}
-                  type="text"
-                  placeholder="web-server-rules"
-                  className="bg-white/10 border-white/20 rounded-md text-white placeholder:text-white/50"
-                />
-                <p className="text-xs text-white/60 mt-2">
-                  Choose a descriptive name for this set of firewall rules
-                </p>
-              </CardContent>
-              <CardFooter className="flex justify-between">
-                <Button variant="outline" onClick={handlePrevStep} className="cursor-pointer rounded-md border-white/20 text-white hover:bg-white/10">Back</Button>
-                <Button onClick={handleNextStep} className="cursor-pointer bg-white text-black rounded-md hover:bg-white/90">Next <ChevronRight size={16} className="ml-2" /></Button>
-              </CardFooter>
-            </Card>
-          )}
-
-          {/* Step 3: Firewall Rules */}
-          {currentStep === 3 && (
-            <Card className="bg-white/5 border-white/10">
-              <CardHeader>
-                <div className="flex justify-between items-center">
-                  <CardTitle className="text-white">Firewall Rules</CardTitle>
-                  <Button 
-                    onClick={addRule}
-                    size="sm"
-                    className="bg-white text-black hover:bg-gray-200"
-                  >
-                    Add Rule
-                  </Button>
-                </div>
-                <p className="text-sm text-white/60">
-                  Configure firewall rules to control network access to your server.
-                </p>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {rules.length === 0 ? (
-                  <div className="text-center py-8">
-                    <Shield className="w-12 h-12 text-white/30 mx-auto mb-4" />
-                    <p className="text-white/60 mb-4">No firewall rules configured yet</p>
-                    <Button onClick={addRule} className="bg-white text-black hover:bg-gray-200">
-                      Add Your First Rule
-                    </Button>
-                  </div>
-                ) : (
-                  rules.map((rule, index) => (
-                    <Card key={rule.id} className="bg-white/10 border-white/20">
-                      <CardHeader className="pb-3">
-                        <div className="flex justify-between items-center">
-                          <h4 className="text-white font-medium">Rule {index + 1}</h4>
-                          <div className="flex gap-2">
-                            <Select onValueChange={(value) => {
-                              const template = portTemplates.find(t => t.name === value);
-                              if (template) applyTemplate(rule.id, template);
-                            }}>
-                              <SelectTrigger className="w-32 bg-white/10 border-white/20 text-white text-xs">
-                                <SelectValue placeholder="Template" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {portTemplates.map((template) => (
-                                  <SelectItem key={template.name} value={template.name}>
-                                    {template.name}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                            <Button
-                              onClick={() => removeRule(rule.id)}
-                              size="sm"
-                              variant="outline"
-                              className="border-red-500/50 text-red-400 hover:bg-red-500/10"
-                            >
-                              Remove
-                            </Button>
-                          </div>
-                        </div>
-                      </CardHeader>
-                      <CardContent className="space-y-4">
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <div>
-                            <Label className="text-white">Rule Name</Label>
-                            <Input
-                              value={rule.name}
-                              onChange={(e) => updateRule(rule.id, 'name', e.target.value)}
-                              placeholder="SSH Access"
-                              className="bg-white/10 border-white/20 text-white placeholder:text-white/50"
-                            />
-                          </div>
-                          <div>
-                            <Label className="text-white">Action</Label>
-                            <Select 
-                              value={rule.action} 
-                              onValueChange={(value: 'ALLOW' | 'DENY') => updateRule(rule.id, 'action', value)}
-                            >
-                              <SelectTrigger className="bg-white/10 border-white/20 text-white">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="ALLOW">ALLOW</SelectItem>
-                                <SelectItem value="DENY">DENY</SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </div>
-                        </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <div>
-                            <Label className="text-white">Protocol</Label>
-                            <Select 
-                              value={rule.protocol} 
-                              onValueChange={(value: 'TCP' | 'UDP' | 'BOTH') => updateRule(rule.id, 'protocol', value)}
-                            >
-                              <SelectTrigger className="bg-white/10 border-white/20 text-white">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="TCP">TCP</SelectItem>
-                                <SelectItem value="UDP">UDP</SelectItem>
-                                <SelectItem value="BOTH">TCP & UDP</SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </div>
-                          <div>
-                            <Label className="text-white">Port(s)</Label>
-                            <Input
-                              value={rule.port}
-                              onChange={(e) => updateRule(rule.id, 'port', e.target.value)}
-                              placeholder="22 or 80,443 or 8000-8080"
-                              className="bg-white/10 border-white/20 text-white placeholder:text-white/50"
-                            />
-                          </div>
-                        </div>
-                        <div>
-                          <Label className="text-white">Source IP/CIDR</Label>
-                          <Input
-                            value={rule.sourceIP}
-                            onChange={(e) => updateRule(rule.id, 'sourceIP', e.target.value)}
-                            placeholder="0.0.0.0/0 (any) or 192.168.1.0/24"
-                            className="bg-white/10 border-white/20 text-white placeholder:text-white/50"
-                          />
-                          <p className="text-xs text-white/60 mt-1">
-                            Use 0.0.0.0/0 for any IP, or specify IP/CIDR for restricted access
-                          </p>
-                        </div>
-                        <div>
-                          <Label className="text-white">Description (Optional)</Label>
-                          <Input
-                            value={rule.description}
-                            onChange={(e) => updateRule(rule.id, 'description', e.target.value)}
-                            placeholder="Allow SSH access from office network"
-                            className="bg-white/10 border-white/20 text-white placeholder:text-white/50"
-                          />
-                        </div>
-                      </CardContent>
-                    </Card>
-                  ))
-                )}
-              </CardContent>
-              <CardFooter className="flex justify-between">
-                <Button variant="outline" onClick={handlePrevStep} className="cursor-pointer rounded-md border-white/20 text-white hover:bg-white/10">Back</Button>
-                <Button onClick={handleNextStep} className="cursor-pointer bg-white text-black rounded-md hover:bg-white/90">Next <ChevronRight size={16} className="ml-2" /></Button>
-              </CardFooter>
-            </Card>
-          )}
-
-          {/* Step 4: Review */}
-          {currentStep === 4 && (
-            <Card className="bg-white/5 border-white/10">
-              <CardHeader>
-                <CardTitle className="text-white">Review & Apply</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-6">
-                {/* Configuration Summary */}
-                <div>
-                  <Label className="text-white">Configuration Summary</Label>
-                  <div className="mt-4 space-y-3 p-4 bg-white/10 rounded-lg">
-                    <div className="flex justify-between">
-                      <span className="text-white/60">Server:</span>
-                      <span className="text-white">{selectedServerData?.name}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-white/60">Server IP:</span>
-                      <span className="text-white">{selectedServerData?.ip}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-white/60">Rule Set Name:</span>
-                      <span className="text-white">{ruleName}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-white/60">Total Rules:</span>
-                      <span className="text-white">{rules.length}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <Separator className="bg-white/10" />
-
-                {/* Rules Summary */}
-                {rules.length > 0 && (
-                  <div>
-                    <Label className="text-white">Firewall Rules</Label>
-                    <div className="mt-4 space-y-2">
-                      {rules.map((rule, index) => (
-                        <div key={rule.id} className="p-3 bg-white/5 rounded-lg">
-                          <div className="flex justify-between items-start">
-                            <div>
-                              <div className="text-sm font-medium text-white">
-                                {rule.name || `Rule ${index + 1}`}
-                              </div>
-                              <div className="text-xs text-white/60 mt-1">
-                                {rule.action} {rule.protocol} port {rule.port} from {rule.sourceIP}
-                              </div>
-                              {rule.description && (
-                                <div className="text-xs text-white/50 mt-1">{rule.description}</div>
-                              )}
-                            </div>
-                            <div className={`px-2 py-1 rounded text-xs ${
-                              rule.action === 'ALLOW' 
-                                ? 'bg-green-500/20 text-green-400' 
-                                : 'bg-red-500/20 text-red-400'
-                            }`}>
-                              {rule.action}
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </CardContent>
-              <CardFooter className="flex justify-between">
-                <Button variant="outline" onClick={handlePrevStep} className="cursor-pointer rounded-md border-white/20 text-white hover:bg-white/10">Back</Button>
-                <Button
-                  onClick={onSubmit}
-                  disabled={isLoading}
-                  className="cursor-pointer bg-white text-black rounded-md hover:bg-white/90"
-                >
-                  {isLoading ? (
-                    <>
-                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                      Applying Rules...
-                    </>
-                  ) : (
-                    'Apply Firewall Rules'
-                  )}
-                </Button>
-              </CardFooter>
-            </Card>
-          )}
-        </div>
-
-        {/* Summary Sidebar */}
-        <div className="lg:col-span-1">
-          <Card className="bg-white/5 border-white/10 sticky top-6">
-            <CardHeader>
-              <CardTitle className="text-white">Configuration Summary</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div>
-                <div className="text-sm text-white/60">Selected Server</div>
-                <div className="text-white">{selectedServerData?.name || 'Not selected'}</div>
-                {selectedServerData && (
-                  <div className="text-xs text-white/60">{selectedServerData.type} • {selectedServerData.ip}</div>
-                )}
-              </div>
-              
-              <div>
-                <div className="text-sm text-white/60">Rule Set Name</div>
-                <div className="text-white">{ruleName || 'Not set'}</div>
-              </div>
-
-              <div>
-                <div className="text-sm text-white/60">Firewall Rules</div>
-                <div className="text-white">{rules.length} configured</div>
-              </div>
-
-              <Separator className="bg-white/10" />
-              
-              <div className="text-center">
-                <div className="text-sm text-white/60">Status</div>
-                <div className="text-lg font-bold text-white">Ready to Apply</div>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-      </div>
+function Destination({ row }: { row: MachineSummary }) {
+  return <li className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-4 hover:bg-white/[.02] @[820px]:grid-cols-[minmax(170px,1.5fr)_1.3fr_1fr_1fr_1fr_auto]">
+    <div className="min-w-0">
+      <Link href={root + '/' + row.id} className="block truncate text-sm font-semibold hover:text-[#58b8ff]">{row.policy?.name || row.name}</Link>
+      <p className="mt-1 text-xs text-zinc-400">{row.policy?.target ?? 'No registered policy'}</p>
     </div>
-  );
-};
+    <div className="min-w-0 text-right @[820px]:text-left">
+      <Link href={'/dashboard/services/compute/vps/' + row.id + '#networking'} className="block truncate text-[13px] text-[#58b8ff] hover:underline">{row.name}</Link>
+      <p className="mt-1 text-xs capitalize text-zinc-400">{row.status}</p>
+    </div>
+    <span className="font-mono text-xs text-zinc-300">{row.region}</span>
+    <span className="text-right text-xs text-zinc-300 @[820px]:text-left">{row.policy ? row.policy.inbound + ' in · ' + row.policy.outbound + ' out' : '—'}</span>
+    <span className={`text-[13px] ${state(row) === 'Enabled' ? 'text-emerald-300' : state(row) === 'Review' || state(row) === 'Disabled' ? 'text-amber-300' : 'text-zinc-400'}`}>{state(row)}</span>
+    <Link href={root + '/' + row.id} className="vm-command justify-self-end min-w-24">
+      {row.policy ? 'Manage' : row.included ? 'Configure' : 'Inspect'}
+    </Link>
+  </li>;
+}
 
-export default FirewallRuleCreate;
+export default function Firewalls({ create = false }: { create?: boolean }) {
+  const [refresh, setRefresh] = useState(0);
+  const response = useInventory<Inventory>(api, refresh);
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('All');
+  const machines = response?.data?.machines ?? [];
+  const policies = machines.filter(machine => machine.policy);
+  const available = machines.filter(machine => !machine.policy);
+  const rows = create ? available : machines;
+  const match = rows.filter(row => (filter === 'All' || state(row) === filter) &&
+    [row.name, row.region, row.policy?.name].some(value => value?.toLowerCase().includes(query.trim().toLowerCase())));
+  const retry = () => setRefresh(n => n + 1);
+
+  return <div className="vm-page"><div className="@container min-w-0 space-y-7">
+    <header className="flex flex-wrap items-center justify-between gap-4">
+      <div>
+        {create && <Link href={root} className="vm-caption mb-3 inline-block hover:text-sky-300">← All firewalls</Link>}
+        <h1 className="text-[30px] font-semibold leading-tight tracking-tight sm:text-[34px]">
+          {create ? 'Create ' : 'Cloud '}<span className="font-normal text-[#0095ff]">{create ? 'firewall' : 'firewalls'}</span>
+        </h1>
+        <p className="mt-2 max-w-2xl text-[13px] text-zinc-400">
+          {create ? 'Choose one VM. The policy applies to its verified public interface or boot profile.' :
+            'Manage dedicated VM policies. Open a machine to verify its current assignment.'}
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="vm-command" onClick={retry} disabled={!response}>Refresh</button>
+        {!create && <Link className="vm-command vm-command-primary" href={root + '/new'}>Create firewall</Link>}
+      </div>
+    </header>
+    {!response?.data ? <Pending message={response?.error} retry={retry} /> : <>
+      {!create && <dl className="vm-metrics">
+        {[
+          ['Registered policies', policies.length],
+          ['Enabled', policies.filter(row => state(row) === 'Enabled').length],
+          ['Disabled', policies.filter(row => state(row) === 'Disabled').length],
+          ['Pending or in review', policies.filter(row => state(row) === 'Review').length],
+        ].map(([title, count]) => <div key={title}><dt>{title}</dt><dd className="vm-figure">{count}</dd></div>)}
+      </dl>}
+      <section>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="vm-section-title">{create ? 'Select a machine' : 'Policy assignments'}</h2>
+          <span className="vm-caption">{match.length} of {rows.length} machines</span>
+        </div>
+        {!!rows.length && <div className="mb-3 flex flex-wrap items-center gap-2 border border-white/[.08] bg-[#111216] p-1.5">
+          <div className="flex flex-wrap gap-1" role="group" aria-label="Filter assignments">
+            {(create ? ['All','Eligible','Setup required'] : ['All','Enabled','Disabled','Eligible','Review','Setup required']).map(key =>
+              <button type="button" key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}
+                className={`h-9 px-3 text-xs ${filter === key ? 'bg-zinc-100 text-black' : 'text-zinc-300 hover:bg-white/5'}`}>{key}</button>)}
+          </div>
+          <input type="search" value={query} onChange={event => setQuery(event.target.value)}
+            placeholder="Filter by policy, machine or region" aria-label="Search firewalls"
+            className="h-9 min-w-[180px] flex-1 bg-transparent px-2 text-[13px] text-white" />
+        </div>}
+        {!match.length ? <div className="vm-panel space-y-3 p-7 text-sm text-zinc-300">
+          {rows.length ? <><p>No matches for this filter.</p><button className="vm-command" onClick={() => { setQuery(''); setFilter('All'); }}>Clear filters</button></>
+            : machines.length ? <p>All eligible machines already have a registered policy. <Link className="text-sky-300" href={root}>Manage firewalls</Link></p>
+            : <><p>No compatible virtual machines found.</p><Link className="vm-command" href="/dashboard/services/compute/vps/new">Create a VM</Link></>}
+        </div> : <>
+          <div className="vm-caption hidden gap-3 px-4 py-2 @[820px]:grid @[820px]:grid-cols-[minmax(170px,1.5fr)_1.3fr_1fr_1fr_1fr_96px]">
+            <span>Policy</span><span>Machine</span><span>Region</span><span>User rules</span><span>Registry</span>
+          </div>
+          <ul className="divide-y divide-white/[.065] border border-white/[.08] bg-[#0f1115]">
+            {match.map(row => <Destination key={row.id} row={row}/>)}
+          </ul>
+        </>}
+        <p className="mt-4 max-w-3xl text-xs leading-5 text-zinc-400">
+          This inventory tracks dedicated policies. Existing account-wide or shared assignments stay under operator control.
+          Setup requires an approved management address and verified recovery access.
+        </p>
+      </section>
+    </>}
+  </div></div>;
+}

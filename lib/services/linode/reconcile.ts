@@ -1,6 +1,6 @@
 // Linode ↔ servers-table reconciliation.
 //
-// A resold fleet drifts in two directions:
+// A resold fleet drifts in three ways:
 //   1. Instances on the Linode account that no servers row tracks (a create
 //      crashed between POST /linode/instances and the DB insert, or a manual
 //      console action). These bill the PLATFORM invisibly — reported for a
@@ -9,6 +9,8 @@
 //      console, or a teardown that removed the instance but died before row
 //      cleanup). These bill the CUSTOMER for nothing — the row is flagged
 //      status='error' and the active_compute meter is closed.
+//   3. A power request succeeded upstream but the app process restarted before
+//      it could save the observed status. Repair only settled power states.
 //
 // Instances without the 'panel' tag are counted but NEVER touched: the account
 // may host manually created machines that are not ours to manage.
@@ -21,6 +23,7 @@ import type { LinodeInstance } from "@/lib/services/linode/types";
 import { createServiceClient } from "@/lib/supabase/server";
 import { closeActiveBilling } from "@/config/billing-flow";
 import { BillingCredits } from "@/lib/billing/credits";
+import { recoverComputeOperations } from "@/lib/billing/compute-recovery";
 
 /** Tag stamped on every instance the panel creates (see providers/linode/create.ts). */
 const PANEL_TAG = "panel";
@@ -88,6 +91,11 @@ export interface ReconcileReport {
     orphanPassAborted: boolean;
     /** How many rows *would* have been flagged, reported even when aborted. */
     orphanCandidates: number;
+    /** Stable inventory power states corrected after fresh provider reads. */
+    powerStateRepairs: number[];
+    powerStateErrors: number;
+    powerStateDeferred: number;
+    recovery: Awaited<ReturnType<typeof recoverComputeOperations>> | null;
     durationMs: number;
 }
 
@@ -97,6 +105,7 @@ interface LinodeServerRow {
     owner_id: string | null;
     billing_service_id: string | null;
     status: string | null;
+    billing_end: string | null;
     created_at: string | null;
 }
 
@@ -107,11 +116,18 @@ function olderThanGrace(iso: string | null | undefined, now: number): boolean {
     return now - t > RECONCILE_GRACE_MS;
 }
 
-/**
- * Compare the live Linode account against the servers table and report the
- * drift. Mutates only the orphaned-row side (status='error' + meter close);
- * untracked instances are reported for manual review, never deleted.
- */
+// In-flight, suspended, provisioning, error and terminal rows belong to other
+// workflows. Only a matching, managed owner can have a stable state repaired.
+function powerCorrection(row: LinodeServerRow, instance: LinodeInstance | undefined) {
+    if (!row.owner_id || row.billing_end || !instance || instance.id !== Number(row.linode_id)) return null;
+    const tags = instance.tags ?? [];
+    if (!tags.includes(PANEL_TAG) || !tags.includes(`owner:${row.owner_id}`)) return null;
+    if (row.status === "stopped" && instance.status === "running") return "running";
+    if (row.status === "running" && (instance.status === "offline" || instance.status === "stopped")) return "stopped";
+    return null;
+}
+
+/** Reconcile inventory without ever issuing a provider mutation. */
 export async function reconcileLinodeInstances(): Promise<ReconcileReport> {
     const startedAt = Date.now();
 
@@ -119,20 +135,25 @@ export async function reconcileLinodeInstances(): Promise<ReconcileReport> {
     const instances = await LinodeClient.getAllPages<LinodeInstance>("/linode/instances");
 
     const supabase = await createServiceClient();
-    const { data: rowsData, error: rowsError } = await supabase
-        .from("servers")
-        .select("id, linode_id, owner_id, billing_service_id, status, created_at")
-        .eq("provider", "linode");
-    if (rowsError) {
-        throw new Error(`[linode-reconcile] servers query failed: ${rowsError.message}`);
+    const rows: LinodeServerRow[] = [];
+    const pageSize = 500;
+    for (;;) {
+        // Keyset pagination keeps VMs beyond PostgREST's default cap in scope.
+        let query = supabase.from("servers")
+            .select("id, linode_id, owner_id, billing_service_id, status, created_at, billing_end")
+            .eq("provider", "linode").order("id").limit(pageSize);
+        if (rows.length) query = query.gt("id", rows[rows.length - 1].id);
+        const { data, error } = await query;
+        if (error) throw new Error(`[linode-reconcile] servers query failed: ${error.message}`);
+        rows.push(...(data ?? []) as LinodeServerRow[]);
+        if (!data || data.length < pageSize) break;
     }
-    const rows = (rowsData ?? []) as LinodeServerRow[];
 
     const trackedLinodeIds = new Set<number>();
     for (const row of rows) {
         if (row.linode_id != null) trackedLinodeIds.add(Number(row.linode_id));
     }
-    const liveInstanceIds = new Set(instances.map((i) => i.id));
+    const liveInstances = new Map(instances.map((i) => [i.id, i]));
 
     // ── 1. Untracked panel instances (platform pays, nobody is billed) ──────
     const now = Date.now();
@@ -152,10 +173,11 @@ export async function reconcileLinodeInstances(): Promise<ReconcileReport> {
     const orphanedRows: number[] = [];
     let orphanedRowErrors = 0;
 
-    const orphanCandidates = rows.filter(
+    const activeRows = rows.filter(row => !row.billing_end && row.status !== "destroyed");
+    const orphanCandidates = activeRows.filter(
         (row) =>
             row.linode_id != null &&
-            !liveInstanceIds.has(Number(row.linode_id)) &&
+            !liveInstances.has(Number(row.linode_id)) &&
             olderThanGrace(row.created_at, now) // in-flight create race
     );
 
@@ -165,11 +187,11 @@ export async function reconcileLinodeInstances(): Promise<ReconcileReport> {
     // short. Acting on that closes every customer's meter and marks every
     // server errored in a single run — a billing incident that is tedious to
     // unwind. Genuine drift is a trickle; a flood means don't trust the input.
-    const floodedWithOrphans = shouldAbortOrphanPass(orphanCandidates.length, rows.length);
+    const floodedWithOrphans = shouldAbortOrphanPass(orphanCandidates.length, activeRows.length);
 
     if (floodedWithOrphans) {
         console.error(
-            `[linode-reconcile] ABORTED orphan pass: ${orphanCandidates.length} of ${rows.length} ` +
+            `[linode-reconcile] ABORTED orphan pass: ${orphanCandidates.length} of ${activeRows.length} ` +
             `tracked rows appear orphaned (>= ${Math.round(ORPHAN_ABORT_RATIO * 100)}%). ` +
             `Refusing to close meters en masse — verify LINODE_TOKEN still sees the fleet ` +
             `(instances returned: ${instances.length}).`
@@ -178,19 +200,23 @@ export async function reconcileLinodeInstances(): Promise<ReconcileReport> {
 
     for (const row of floodedWithOrphans ? [] : orphanCandidates) {
         try {
-            const { error: updateError } = await supabase
+            const { data: updated, error: updateError } = await supabase
                 .from("servers")
                 .update({ status: "error" })
-                .eq("id", row.id);
+                .eq("id", row.id).eq("provider", "linode").eq("linode_id", row.linode_id)
+                .eq("status", row.status).is("billing_end", null)
+                .select("id").maybeSingle();
             if (updateError) throw new Error(updateError.message);
+            if (!updated) continue;
 
-            // Close the meter and prorate the final sliver. Idempotent: a
-            // previously closed meter yields no active row → zero charge.
+            // Both closes are idempotent. A failure is counted and retried on
+            // the next reconciliation without collecting a legacy final debit.
             if (row.billing_service_id && row.owner_id) {
                 await closeActiveBilling({
                     userId: row.owner_id,
                     serviceId: row.billing_service_id,
                     serviceType: "compute",
+                    requireClosure: true,
                     closeActive: () =>
                         BillingCredits.closeActiveCompute({ serviceId: row.billing_service_id! }),
                 });
@@ -206,6 +232,52 @@ export async function reconcileLinodeInstances(): Promise<ReconcileReport> {
         }
     }
 
+    // 3. A failed after() or process restart must not leave the dashboard
+    // permanently stale. Re-read only mismatches: the fleet snapshot may
+    // predate a power action completed while pages were being fetched.
+    const powerStateRepairs: number[] = [];
+    let powerStateErrors = 0;
+    let powerStateDeferred = 0;
+    for (const row of activeRows) {
+        const linodeId = Number(row.linode_id);
+        const target = powerCorrection(row, liveInstances.get(linodeId));
+        if (!target) continue;
+        // Leave headroom for route cleanup under the caller's 120s lock.
+        if (floodedWithOrphans || Date.now() - startedAt >= 100_000) {
+            powerStateDeferred++;
+            continue;
+        }
+        try {
+            const live = await LinodeClient.request<LinodeInstance>(
+                "GET", `/linode/instances/${linodeId}`, undefined, { retry: false, timeout: 4_000 }
+            );
+            if (powerCorrection(row, live) !== target) {
+                powerStateDeferred++;
+                continue;
+            }
+            // A different operation or ownership change wins the race.
+            const { data, error } = await supabase.from("servers").update({ status: target })
+                .eq("id", row.id).eq("provider", "linode").eq("linode_id", linodeId)
+                .eq("owner_id", row.owner_id).eq("status", row.status).is("billing_end", null)
+                .select("id").maybeSingle();
+            if (error) throw error;
+            if (data) powerStateRepairs.push(row.id);
+            else powerStateDeferred++;
+        } catch {
+            powerStateErrors++;
+            console.error("[linode-reconcile] Could not verify power state for server", row.id);
+        }
+    }
+
+    let recovery: ReconcileReport["recovery"] = null;
+    if (!floodedWithOrphans && activeRows.some(row => row.status === "provisioning")) {
+        try {
+            recovery = await recoverComputeOperations(supabase, startedAt + 100_000);
+        } catch {
+            recovery = { errors: 1, repaired: 0, review: 0, deferred: 0, holdsToVerify: 0 };
+            console.error("[linode-reconcile] Could not read pending compute operations");
+        }
+    }
     const report: ReconcileReport = {
         instancesTotal: instances.length,
         panelInstances: panel.length,
@@ -216,6 +288,10 @@ export async function reconcileLinodeInstances(): Promise<ReconcileReport> {
         orphanedRowErrors,
         orphanPassAborted: floodedWithOrphans,
         orphanCandidates: orphanCandidates.length,
+        powerStateRepairs,
+        powerStateErrors,
+        powerStateDeferred,
+        recovery,
         durationMs: Date.now() - startedAt,
     };
 

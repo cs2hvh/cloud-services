@@ -5,6 +5,7 @@
 // typing; ↑/↓ to move, ↵ to go, esc to close.
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { networkPages } from "@/lib/services/networking/navigation";
 import { useRouter } from "next/navigation";
 import {
     Bot, Boxes, Cpu, CreditCard, Database, Globe, HardDrive, LayoutDashboard,
@@ -57,7 +58,7 @@ const DESTINATIONS: Dest[] = [
     { label: "Kubernetes", href: "/dashboard/services/kubernetes", group: "Services", icon: Boxes, keywords: "k8s clusters" },
     { label: "Object Storage", href: "/dashboard/services/object-storage", group: "Services", icon: HardDrive, keywords: "s3 buckets" },
     { label: "DDoS Protection", href: "/dashboard/services/network-ddos", group: "Services", icon: Globe },
-    { label: "Firewall", href: "/dashboard/services/firewall", group: "Services", icon: Globe },
+    ...networkPages.map(page => ({ ...page, group: "Networking", icon: Globe })),
     { label: "Platform Apps", href: "/dashboard/services/apps", group: "Services", icon: Boxes },
 
     { label: "Domains", href: "/dashboard/domains", group: "Domains", icon: Globe },

@@ -1,22 +1,20 @@
 'use client';
 
-// VPS detail page — editorial dark surface matching the GPU deploy /
-// apps wizard / VPS create design language. Aurora-glow canvas, Nunito
-// accent header, horizontal pill tab nav, sharp-edged tab panels.
-
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import { createClient } from '@/lib/supabase/client';
 import { copyToClipboard as safeCopyToClipboard } from '@/lib/utils/safe-clipboard';
-import { Tabs, TabsContent } from '@/components/ui/tabs';
-import { ServiceTabBar } from '@/components/dashboard/ui/service-tab-bar';
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { ActivityTab } from './_components/vm-controls';
+import { AccessPanel } from './_components/vm-access-panel';
+import { VpsStorageTab } from './_components/vps-storage-tab';
 import { useVMMetrics } from '@/hooks/use-vm-metrics';
 import { ArrowLeft, Server } from 'lucide-react';
 
 import { type ServerData, tabsForServer, getAccessInfo } from './_components/types';
-import { useUptime } from './hooks/use-uptime';
+import { HOURS_IN_MONTH } from '@/lib/pricing/hours';
 import { VpsHeader } from './_components/vps-header';
 import { VpsStatsRow } from './_components/vps-stats-row';
 import { VpsOverviewTab } from './_components/vps-overview-tab';
@@ -36,7 +34,9 @@ export default function VMDetailPage() {
   const [server, setServer] = useState<ServerData | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('overview');
+  const [loadError, setLoadError] = useState('');
   const [actingPower, setActingPower] = useState(false);
+  const [pendingPower, setPendingPower] = useState<'start' | 'stop' | 'reboot' | null>(null);
   const [destroying, setDestroying] = useState(false);
   const [confirmName, setConfirmName] = useState('');
   const [renaming, setRenaming] = useState(false);
@@ -50,11 +50,6 @@ export default function VMDetailPage() {
 
   const supabase = createClient();
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
-
-  const uptime = useUptime(
-    server?.billing_start || server?.created_at || null,
-    server?.status === 'running'
-  );
 
   const vmMetrics = useVMMetrics({
     serverId,
@@ -83,9 +78,10 @@ export default function VMDetailPage() {
         throw new Error('Unable to load server details. Please refresh the page.');
       }
       setServer(json.server as ServerData);
+      setLoadError('');
     } catch (err) {
       console.error(err);
-      toast.error('Unable to load server details. Please refresh the page.');
+      setLoadError('Server details could not be refreshed.');
     } finally {
       setLoading(false);
     }
@@ -107,7 +103,8 @@ export default function VMDetailPage() {
       .on(
         'postgres_changes',
         { event: 'DELETE', schema: 'public', table: 'servers', filter: `id=eq.${serverId}` },
-        () => {
+        (payload) => {
+          if (Number(payload.old?.id) !== serverId) return;
           toast.success('Server has been destroyed');
           router.push('/dashboard/services/compute/vps');
         }
@@ -118,6 +115,41 @@ export default function VMDetailPage() {
     return () => { channel.unsubscribe(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serverId]);
+
+  useEffect(() => {
+    if (!server) return;
+    const syncHash = () => {
+      const tab = window.location.hash.slice(1);
+      setActiveTab(tabsForServer(server).some(item => item.value === tab) ? tab : 'overview');
+    };
+    syncHash();
+    window.addEventListener('hashchange', syncHash);
+    return () => window.removeEventListener('hashchange', syncHash);
+  }, [server]);
+
+  function selectTab(value: string) {
+    setActiveTab(value);
+    if (window.location.hash !== '#' + value) window.history.pushState(null, '', '#' + value);
+  }
+
+  // Refresh reads only. An accepted power request must never be resubmitted
+  // automatically. Seeing an unchanged running state cannot prove a reboot.
+  useEffect(() => {
+    if (!pendingPower) return;
+    if ((pendingPower === 'start' && server?.status === 'running') ||
+        (pendingPower === 'stop' && server?.status === 'stopped')) {
+      setPendingPower(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setPendingPower(null);
+      toast.info('Check activity for the latest power operation result.');
+    }, 120_000);
+    const poll = window.setInterval(() => {
+      if (!document.hidden) void fetchServer();
+    }, 10_000);
+    return () => { window.clearTimeout(timer); window.clearInterval(poll); };
+  }, [pendingPower, server?.status, fetchServer]);
 
   /* ─── actions ───────────────────────────────────────── */
 
@@ -140,8 +172,12 @@ export default function VMDetailPage() {
         body: JSON.stringify({ serverId, action }),
       });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.ok) throw new Error('failed');
-      toast.success(`Server ${action} successful`);
+      if (!res.ok || !json.ok) {
+        toast.error(json.error || 'Could not confirm the power request. Check the server status.');
+        return;
+      }
+      if (res.status === 202 || json.pending) setPendingPower(action);
+      else toast.success(action === 'start' ? 'Server started' : action === 'stop' ? 'Server stopped' : 'Server restarted');
       await fetchServer();
     } catch {
       toast.error(`Could not ${action} server. Please try again.`);
@@ -185,8 +221,13 @@ export default function VMDetailPage() {
         headers,
       });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.ok) throw new Error('failed');
-      toast.success('Server destroyed');
+      if (!res.ok || !json.ok) {
+        setDestroying(false);
+        toast.error(json.error || 'Could not remove the server. Refresh its status before retrying.');
+        return;
+      }
+      if (json.cleanupPending) toast.warning('Server removed. Billing cleanup is pending.');
+      else toast.success('Server removed');
       router.push('/dashboard/services/compute/vps');
     } catch {
       toast.error('Could not destroy server. Please try again.');
@@ -196,7 +237,7 @@ export default function VMDetailPage() {
 
   const copyToClipboard = async (text: string, label: string) => {
     try {
-      await safeCopyToClipboard(text);
+      if (!await safeCopyToClipboard(text)) throw new Error('Clipboard unavailable');
       toast.success(`${label} copied`);
     } catch {
       toast.error(`Failed to copy ${label}`);
@@ -258,13 +299,14 @@ export default function VMDetailPage() {
       <PageShell>
         <div className="flex flex-col items-center justify-center py-24">
           <Server className="mb-4 h-12 w-12 text-white/20" />
-          <h2 className="text-[16px] font-semibold text-white">Server not found</h2>
-          <p className="mt-2 text-[13px] text-white/45">This server may have been deleted.</p>
+          <h2 className="text-base font-semibold text-white">Unable to load server</h2>
+          <p className="mt-2 text-sm text-zinc-400">Check your connection and account access.</p>
+          <button type="button" className="mt-4 text-sm text-sky-300" onClick={fetchServer}>Retry</button>
           <Link
             href="/dashboard/services/compute/vps"
             className={`${MONO} mt-6 inline-flex h-9 items-center gap-2 px-4 border border-white/[0.1] bg-transparent text-[11px] uppercase tracking-[0.14em] text-white/75 hover:text-white hover:bg-white/[0.04] transition-colors`}
           >
-            <ArrowLeft className="h-3.5 w-3.5" /> Back to VPS
+            <ArrowLeft className="h-3.5 w-3.5" /> Back to virtual machines
           </Link>
         </div>
       </PageShell>
@@ -276,43 +318,59 @@ export default function VMDetailPage() {
   const isRunning = server.status === 'running';
   const isProvisioning = server.status === 'provisioning';
   const isFailed = server.status === 'failed' || server.status === 'error';
-  const monthlyCost = (server.hourly_cost || 0) * 730;
+  const monthlyCost = server.monthly_cost ?? (server.hourly_cost || 0) * HOURS_IN_MONTH;
+  const uptimeSeconds = !vmMetrics.error && isRunning ? vmMetrics.metrics?.uptime : null;
+  const uptime = uptimeSeconds && uptimeSeconds > 0
+    ? `${Math.floor(uptimeSeconds / 86400)}d ${Math.floor(uptimeSeconds / 3600) % 24}h ${Math.floor(uptimeSeconds / 60) % 60}m`
+    : '';
   const dailyCost = (server.hourly_cost || 0) * 24;
-  const { isRDP, user: sshUser } = getAccessInfo(server.os);
-  const accessCmd = isRDP ? `${server.ip}:3389` : `ssh ${sshUser}@${server.ip}`;
+  const { isRDP, user: sshUser } = getAccessInfo(server.os, server.provider);
+  const accessCmd = !server.ip ? '' : isRDP ? `${server.ip}:3389` : `ssh ${sshUser}@${server.ip}`;
   const memGB = Math.round(server.memory_mb / 1024);
 
   /* ─── render ────────────────────────────────────────── */
 
   return (
     <PageShell>
+      {loadError && <div role="alert" className="mb-5 rounded-lg border border-amber-400/20 px-4 py-3 text-sm text-amber-200">
+        {loadError} <button type="button" className="ml-2 underline" onClick={fetchServer}>Retry</button>
+      </div>}
       <VpsHeader
         server={server}
         uptime={uptime}
-        actingPower={actingPower}
+        actingPower={actingPower || pendingPower !== null}
         memGB={memGB}
         monthlyCost={monthlyCost}
         accessCmd={accessCmd}
         onPowerAction={powerAction}
+        onConsole={() => selectTab('console')}
       />
+      {pendingPower && <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-400/20 bg-sky-400/5 px-4 py-3 text-sm text-sky-200">
+        {pendingPower === 'reboot' ? 'Restart' : pendingPower === 'stop' ? 'Shutdown' : 'Start'} requested. Showing the last confirmed state.
+        {server.provider === 'linode' && <button type="button" className="underline" onClick={() => selectTab('activity')}>View activity</button>}
+      </div>}
 
       <VpsStatsRow
         server={server}
         isRunning={isRunning}
-        vmMetrics={vmMetrics.metrics}
+        vmMetrics={vmMetrics.error ? null : vmMetrics.metrics}
+        history={vmMetrics.history}
         memGB={memGB}
         monthlyCost={monthlyCost}
       />
 
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full mt-6">
-        {/* Horizontal segmented tab nav — shared premium pill control. */}
-        <ServiceTabBar
-          tabs={tabsForServer(server)}
-          value={activeTab}
-          onChange={setActiveTab}
-          className="mb-5"
-        />
-
+      <Tabs value={activeTab} onValueChange={selectTab} className="w-full min-w-0 mt-7" activationMode="manual">
+        <select aria-label="Server management" className="@[850px]:hidden mb-3 h-11 rounded-lg border border-white/15 px-3 font-medium bg-[#101216] text-zinc-100" value={activeTab} onChange={event => selectTab(event.target.value)}>
+          {tabsForServer(server).map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+        </select>
+        <TabsList aria-label="Server management" className="hidden @[850px]:flex mb-4 h-auto w-full justify-start gap-1 overflow-x-auto rounded-none border border-white/[.07] bg-[#111216] p-1.5">
+          {tabsForServer(server).map(({ value, label }) => (
+            <TabsTrigger key={value} value={value}
+              className="h-9 flex-none rounded-none border-0 px-3.5 text-[13px] font-medium text-zinc-300 hover:bg-white/[.04] hover:text-white data-[state=active]:bg-[#ededee] data-[state=active]:text-[#08090b] data-[state=active]:shadow-none dark:data-[state=active]:bg-[#ededee] dark:data-[state=active]:text-[#08090b]">
+                {label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
         <div>
           <TabsContent value="overview" className="mt-0">
             <VpsOverviewTab
@@ -326,11 +384,13 @@ export default function VMDetailPage() {
               monthlyCost={monthlyCost}
               dailyCost={dailyCost}
               copyToClipboard={copyToClipboard}
-              onResize={() => setActiveTab('settings')}
+              onTab={selectTab}
+              onResize={() => selectTab('settings')}
             />
           </TabsContent>
 
           <TabsContent value="monitoring" className="mt-0">
+            {server.provider === 'linode' && <div className="mb-5"><AccessPanel key={server.id} id={server.id} alerts /></div>}
             <VpsMonitoringTab
               server={server}
               isRunning={isRunning}
@@ -361,13 +421,19 @@ export default function VMDetailPage() {
             </TabsContent>
           )}
 
+          {server.provider === 'linode' && <>
+            <TabsContent value="activity" className="mt-0"><ActivityTab server={server} /></TabsContent>
+            <TabsContent value="storage" className="mt-0"><VpsStorageTab server={server} onRefresh={fetchServer}/></TabsContent>
+          </>}
+
           <TabsContent value="networking" className="mt-0">
             <VpsNetworkingTab
+              key={server.id}
               server={server}
               isRunning={isRunning}
               isRDP={isRDP}
               copyToClipboard={copyToClipboard}
-              metrics={vmMetrics.metrics}
+              metrics={vmMetrics.error ? null : vmMetrics.metrics}
               history={vmMetrics.history}
             />
           </TabsContent>
@@ -394,30 +460,10 @@ export default function VMDetailPage() {
   );
 }
 
-// ─── Page shell with aurora + dotted grid (matches other pages) ─
-
 function PageShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="relative min-h-full bg-[#08090b] text-white">
-      <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
-        <div
-          className="absolute -top-[300px] -right-[200px] h-[800px] w-[800px] blur-[60px]"
-          style={{ background: 'radial-gradient(circle, rgba(0,149,255,0.07), transparent 60%)' }}
-        />
-        <div
-          className="absolute -bottom-[400px] -left-[200px] h-[700px] w-[700px] blur-[70px]"
-          style={{ background: 'radial-gradient(circle, rgba(0,149,255,0.04), transparent 60%)' }}
-        />
-        <div
-          className="absolute inset-0"
-          style={{
-            backgroundImage:
-              'radial-gradient(circle at 1px 1px, rgba(255,255,255,0.018) 1px, transparent 0)',
-            backgroundSize: '28px 28px',
-          }}
-        />
-      </div>
-      <div className="relative z-10 px-6 py-7 sm:px-10 sm:py-9">{children}</div>
+    <div className="vm-page">
+      <div className="@container min-w-0">{children}</div>
     </div>
   );
 }

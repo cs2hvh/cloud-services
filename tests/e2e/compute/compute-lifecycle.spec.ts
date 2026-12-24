@@ -224,7 +224,8 @@ test.describe('compute lifecycle (creates a real server)', () => {
         data: { serverId, action: 'start' },
       });
       lastBody = await res.text();
-      started = res.status() === 200;
+      // A 202 is in flight. Reissuing a boot would race the pending job.
+      started = res.status() === 200 || res.status() === 202;
       if (!started) await page.waitForTimeout(15_000);
     }
     expect(started, `start never succeeded — last response: ${lastBody}`).toBe(true);

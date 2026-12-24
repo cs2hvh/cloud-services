@@ -28,9 +28,26 @@ export interface LinodeCatalogSyncReport {
     types: number;
     images: number;
     availabilityPairs: number;
+    availabilityFailures: string[];
     newPricingRows: number;
     deactivated: { regions: number; types: number; images: number };
     durationMs: number;
+}
+
+// The existing JSONB array holds regional base prices. Merge backup overrides
+// by region ID, never by array position. Older rows without these optional keys
+// continue to resolve against the base backup rate until the next sync.
+function regionalPrices(type: LinodeType) {
+    const regions = new Map((type.region_prices ?? []).map(price => [price.id, price]));
+    const backups = new Map((type.addons?.backups?.region_prices ?? []).map(price => [price.id, price]));
+    return [...new Set([...regions.keys(), ...backups.keys()])].map(id => {
+        const extra = backups.get(id);
+        return {
+            id,
+            ...(regions.get(id) ?? type.price),
+            ...(extra && { backups_hourly: extra.hourly, backups_monthly: extra.monthly }),
+        };
+    });
 }
 
 type ServiceClient = Awaited<ReturnType<typeof createServiceClient>>;
@@ -91,8 +108,10 @@ export async function syncLinodeCatalog(): Promise<LinodeCatalogSyncReport> {
     // endpoint has been observed returning only a partial region set, which
     // left whole regions with no rows (and the UI failing closed → everything
     // "out of stock"). Per-region calls are deterministic; a failed region is
-    // skipped (its stale rows survive) rather than poisoning the sync.
+    // kept for diagnostics but its old pairs must not appear as fresh stock.
     const availability: LinodeRegionAvailability[] = [];
+    const refreshed = new Set<string>();
+    const availabilityFailures: string[] = [];
     const CONCURRENCY = 5;
     const queue = [...regions];
     await Promise.all(
@@ -104,8 +123,18 @@ export async function syncLinodeCatalog(): Promise<LinodeCatalogSyncReport> {
                     const rows = await LinodeClient.getAllPages<LinodeRegionAvailability>(
                         `/regions/${encodeURIComponent(region.id)}/availability`
                     );
+                    const seen = new Set<string>();
+                    for (const row of rows) {
+                        if (row.region !== region.id || typeof row.available !== "boolean" ||
+                            !row.plan || seen.has(row.plan)) {
+                            throw new Error("Malformed or duplicate regional capacity record");
+                        }
+                        seen.add(row.plan);
+                    }
                     availability.push(...rows);
+                    refreshed.add(region.id);
                 } catch (e) {
+                    availabilityFailures.push(region.id);
                     console.warn(
                         `[linode-sync] availability fetch failed for ${region.id}:`,
                         e instanceof Error ? e.message : e
@@ -124,7 +153,7 @@ export async function syncLinodeCatalog(): Promise<LinodeCatalogSyncReport> {
             label: r.label,
             country: r.country,
             capabilities: r.capabilities ?? [],
-            status: r.status ?? "ok",
+            status: r.status ?? "unknown",
             synced_at: syncedAt,
         })),
         "id"
@@ -144,8 +173,10 @@ export async function syncLinodeCatalog(): Promise<LinodeCatalogSyncReport> {
             transfer_gb: t.transfer ?? 0,
             network_out_mbps: t.network_out ?? 0,
             hourly_usd: t.price?.hourly ?? 0,
+            // This legacy numeric column is NOT NULL. Zero represents a
+            // missing list price only, never a free plan or a resale quote.
             monthly_usd: t.price?.monthly ?? 0,
-            region_prices: t.region_prices ?? [],
+            region_prices: regionalPrices(t),
             backups_hourly_usd: t.addons?.backups?.price?.hourly ?? null,
             backups_monthly_usd: t.addons?.backups?.price?.monthly ?? null,
             synced_at: syncedAt,
@@ -184,6 +215,17 @@ export async function syncLinodeCatalog(): Promise<LinodeCatalogSyncReport> {
         }));
     await upsertRows(supabase, "linode_region_availability", availabilityRows, "region_id,type_id");
 
+    // An upsert alone leaves ghost positive and negative capacity records
+    // when the provider stops reporting a pair. Only sweep after all upserts
+    // succeed, and never delete a newer snapshot or a failed region's data.
+    if (refreshed.size && typeIds.size) {
+        let cleanup = supabase.from("linode_region_availability").delete().lt("checked_at", syncedAt);
+        // A complete refresh also removes orphan rows for retired regions.
+        if (availabilityFailures.length) cleanup = cleanup.in("region_id", [...refreshed]);
+        const { error } = await cleanup;
+        if (error) throw new Error(`[linode-sync] availability cleanup failed: ${error.message}`);
+    }
+
     // ── Auto-discover pricing rows (markup 1.0 = list price) ─────────────────
     let newPricingRows = 0;
     for (const batch of chunk(types.map((t) => ({ type_id: t.id })))) {
@@ -214,6 +256,7 @@ export async function syncLinodeCatalog(): Promise<LinodeCatalogSyncReport> {
         types: types.length,
         images: publicImages.length,
         availabilityPairs: availabilityRows.length,
+        availabilityFailures: availabilityFailures.sort(),
         newPricingRows,
         deactivated,
         durationMs: Date.now() - startedAt,

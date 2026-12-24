@@ -26,10 +26,9 @@ import {
 import { sendServiceEventEmail } from "@/lib/services/shared/service-event-email";
 import { getComputeProvider } from "@/lib/admin/platform-settings";
 import { handleLinodeCreate } from "@/lib/services/compute/providers/linode/create";
+import { MAX_VMS_PER_USER, ACTIVE_VM_STATUSES } from "@/lib/validation/compute";
 
 export const dynamic = "force-dynamic";
-
-const MAX_VMS_PER_USER = 25;
 
 /**
  * Redis bucket for the VM-create limiter. Both the consume and the refund read
@@ -434,11 +433,15 @@ async function createServer(
   const supabase = await createWorkerClient();
 
   // Per-user VM limit — prevent a single user from exhausting infrastructure
-  const { count: existingVMs } = await supabase
+  const { count: existingVMs, error: countError } = await supabase
     .from("servers")
     .select("id", { count: "exact", head: true })
     .eq("owner_id", user.id)
-    .in("status", ["provisioning", "running", "stopped", "suspended"]);
+    .in("status", ACTIVE_VM_STATUSES);
+
+  if (countError || existingVMs == null) {
+    return fail({ ok: false, error: "Unable to verify server capacity. Try again shortly." }, { status: 503 });
+  }
 
   if ((existingVMs || 0) >= MAX_VMS_PER_USER) {
     return fail(
@@ -452,8 +455,11 @@ async function createServer(
   // resell by default). The inline Proxmox pipeline below stays intact but
   // dormant until owned hardware returns.
   const computeProvider = await getComputeProvider();
+  if (body.provider === "linode" && computeProvider !== "linode") {
+    return fail({ ok: false, error: "Deployment options have changed. Refresh before trying again." }, { status: 409 });
+  }
   if (computeProvider === "linode") {
-    const res = await handleLinodeCreate({ user, body, supabase, idempComplete });
+    const res = await handleLinodeCreate({ user, body, supabase, idempComplete, requestKey: idempKey });
     // handleLinodeCreate owns ~20 failure exits of its own and only settles the
     // idempotency key on success, so release the reservation here rather than
     // threading an abort callback through all of them.
