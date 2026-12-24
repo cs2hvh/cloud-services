@@ -33,10 +33,10 @@ function secondaryAddress(row: Raw, legacy: boolean) {
 
 async function verified(ctx: Context, link: Item, network: Item) {
   check(network.id === link.meta.network && network.owner_id === ctx.server.owner && network.region === ctx.server.region &&
-    network.state === "active" && String(network.provider_ref) === String(link.meta.vpc) &&
-    network.meta.subnet === link.meta.subnet && network.meta.cidr === link.meta.cidr,
+    network.state === "active" && String(network.provider_ref) === String(link.meta.vpc),
     "Cannot verify the parent network and subnet.");
-  const { net } = await verifyVpc(ctx, network);
+  const { net } = await verifyVpc(ctx, network, { id: positive(link.meta.subnet) });
+  check(net.ipv4 === link.meta.cidr, "Cannot verify the parent network and subnet.");
   const prefix = /^10\.89\.(\d{1,3})\.0\/24$/.exec(String(net.ipv4));
   check(prefix && Number(prefix[1]) <= 255, "Only managed /24 subnets support address selection.");
   const t = await topology(ctx);

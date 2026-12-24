@@ -3,6 +3,8 @@
 import { SectionHead } from './vm-section-heading';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { networkPages } from '@/lib/services/networking/navigation';
 import { Copy, RefreshCw } from 'lucide-react';
 import { VpsInterfaces } from './vps-interfaces';
 import { NetworkExtras, ReverseDNS } from './vm-controls';
@@ -76,6 +78,13 @@ export function VpsNetworkingTab({
   const connectCmd = isRDP ? `mstsc /v:${host}` : `ssh ${defaultUser}@${host}`;
   return (
     <div className="space-y-7">
+      {supportsInventory && <nav aria-label="Manage networking" className="flex flex-wrap gap-2">
+        {networkPages.map(page => (
+          <Link key={page.href} className="vm-command" href={page.href.endsWith('/addresses') ? page.href + '?vm=' + server.id : page.href}>
+            {page.label}
+          </Link>
+        ))}
+      </nav>}
       <section aria-busy={pending}>
         <SectionHead
 

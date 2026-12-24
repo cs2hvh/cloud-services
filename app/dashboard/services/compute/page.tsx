@@ -38,9 +38,11 @@ export default async function ComputePage() {
           </div>
         ) : rows.length > 0 && <FleetSummary rows={rows} />}
 
-        <section aria-label="Compute services" className="grid gap-3 @[860px]:grid-cols-3">
+        <section aria-label="Compute services" className="grid gap-3 @[640px]:grid-cols-2 @[1160px]:grid-cols-4">
           <ServiceCard title="Virtual machines" href={VPS_PATH} action="Manage machines"
             description="Manage plans, storage, networking and backups." />
+          <ServiceCard title="Networking" href="/dashboard/services/networking" action="Manage networking"
+            description="Configure private networks, IPs, firewalls and load balancers." />
           <ServiceCard title="Custom images" href="/dashboard/services/compute/images" action="Manage images"
             description="Import operating system images for compatible machines." />
           <ServiceCard title="Bare metal" href="/dashboard/services/compute/bare-metal" action="Browse hardware"

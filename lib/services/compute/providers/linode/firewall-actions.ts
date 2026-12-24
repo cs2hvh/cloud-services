@@ -45,7 +45,7 @@ export function policyRules(config: Config, admin: { port: number; network: stri
   };
 }
 
-async function device(ctx: Context, expected: number | null) {
+export async function firewallDevice(ctx: Context, expected: number | null) {
   if (ctx.vm.interface_generation === "legacy_config") {
     const configs = await list(ctx.path + "/configs");
     check(configs.length === 1, "This VM has multiple or missing boot profiles.");
@@ -69,7 +69,8 @@ function matchDevice(entry: Raw, target: { id: number; type: string }, instance:
   return parent.type === "linode" && parent.id === instance;
 }
 
-async function dedicated(ctx: Context, key: string, firewallId: number, target: { id: number; type: string }, detached = false) {
+export async function dedicated(ctx: Context, key: string, firewallId: number, target: { id: number; type: string },
+  detached = false, expectedStatus: "enabled" | "disabled" = "enabled") {
   const base = "/networking/firewalls/" + firewallId;
   const [attached, settings, policy, devices] = await Promise.all([
     list(ctx.path + "/firewalls"), read("/networking/firewalls/settings"), read(base), list(base + "/devices"),
@@ -79,7 +80,7 @@ async function dedicated(ctx: Context, key: string, firewallId: number, target: 
     defaults[name] === null || typeof defaults[name] === "number") && !Object.values(defaults).includes(firewallId),
     "Default policies cannot be changed.");
   const tags = ["panel", "owner:" + ctx.server.owner, "vm-policy:" + key];
-  check(policy.id === firewallId && policy.label === resourceName(key) && policy.status === "enabled" &&
+  check(policy.id === firewallId && policy.label === resourceName(key) && policy.status === expectedStatus &&
     Array.isArray(policy.tags) && policy.tags.length === tags.length && tags.every(tag => (policy.tags as unknown[]).includes(tag)),
     "This firewall is no longer exclusively managed by this VM.");
   if (detached) {
@@ -87,8 +88,9 @@ async function dedicated(ctx: Context, key: string, firewallId: number, target: 
       "Restoring the assignment requires an empty VM firewall list and an unattached policy.");
   } else {
     const bindings = objects(attached[0]?.entities);
+    const entities = policy.entities == null ? bindings : objects(policy.entities);
     check(attached.length === 1 && attached[0].id === firewallId && bindings.length === 1 && devices.length === 1 &&
-      [bindings[0], raw(devices[0].entity)].every(row => matchDevice(row, target, ctx.server.instance)),
+      entities.length === 1 && [bindings[0], entities[0], raw(devices[0].entity)].every(row => matchDevice(row, target, ctx.server.instance)),
       "Only a dedicated, single-device firewall can be changed.");
   }
   const rules = raw(policy.rules);
@@ -109,7 +111,9 @@ export async function firewallChange(ctx: Context, key: string, action: "create"
       ctx.vm.status === "offline" && allowance(ctx,"firewall").restore_revision === previous.updated_at,
       "Assignment recovery needs operator approval for this exact firewall revision.");
   }
-  const target = await device(ctx, id);
+  check(action !== "update" || !previous?.meta.policy,
+    "Use the firewall editor to preserve advanced rules and version history.");
+  const target = await firewallDevice(ctx, id);
   const base = "/networking/firewalls";
   const removing = action === "delete";
   const admin = removing ? null : adminRule(allowance(ctx, "firewall"));

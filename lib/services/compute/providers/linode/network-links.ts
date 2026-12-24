@@ -1,3 +1,4 @@
+import { cidr as subnetCidr, matchVpc, pool, providerLabel } from "@/lib/services/networking/networks/shape";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { LinodeClient } from "@/lib/services/linode/client";
@@ -39,34 +40,27 @@ function empty(value: unknown) {
   return value == null || (Array.isArray(value) && !value.length);
 }
 
-function subnet(vpc: Raw, region: string, key: string, cidr: unknown) {
-  const nets = objects(vpc.subnets);
-  check(vpc.label === resourceName(key) && vpc.region === region && nets.length === 1 &&
-    nets[0].ipv4 === cidr && nets[0].label === resourceName(key) && !nets[0].natgateway && !nets[0].nat_gateway &&
-    empty(nets[0].nodebalancers) && empty(nets[0].databases) && vpc.vpc_type !== "rdma",
-    "The VPC or its subnet has external changes. Contact support.");
-  return nets[0];
-}
-
-export async function verifyVpc(ctx: Context, network: Item) {
+export async function verifyVpc(ctx: Context, network: Item, target?: { key: string } | { id: number }) {
+  check(network.kind === "vpc" && network.state === "active" &&
+    network.owner_id === ctx.server.owner && network.region === ctx.server.region,
+  "This network is not available.");
   const id = positive(Number(network.provider_ref));
   const vpc = await read("/vpcs/" + id);
-  const net = subnet(vpc, ctx.server.region, network.id, network.meta.cidr);
-  check(vpc.id === id && positive(net.id) === network.meta.subnet, "This network has changed.");
   const links = await peers(ctx, "vpc_link");
-  const machines = objects(net.linodes);
-  check(links.length === machines.length && links.every(link =>
-    link.state === "active" && link.meta.network === network.id && machines.some(machine =>
-      machine.id === link.instance_id && objects(machine.interfaces).length === 1 &&
-      objects(machine.interfaces)[0].id === Number(link.provider_ref))),
-  "VPC assignments could not be verified.");
-  return { net, links };
+  const inventory = matchVpc(vpc, network, links);
+  const segment = target
+    ? inventory.find(entry => "key" in target ? entry.key === target.key : entry.id === target.id)
+    : inventory[0];
+  check(segment, "The selected subnet is unavailable.");
+  return { net: segment.net, segment, links, inventory, vpc };
 }
 
-export async function planVpc(ctx: Context, key: string, block: number | null, release?: Selection): Promise<Plan> {
+export async function planVpc(ctx: Context, key: string, block: number | null, release?: Selection,
+  options?: { label?: string; pool?: boolean }): Promise<Plan> {
   if (release) {
     const network = owned(ctx, "vpc", release);
-    const { links } = await verifyVpc(ctx, network);
+    const { links, inventory } = await verifyVpc(ctx, network);
+    check(inventory.length === 1, "Remove the additional subnets first.");
     check(!links.length, "Detach the network from every VM first.");
     return {
       kind: "vpc", method: "DELETE", previous: network, remove: true,
@@ -81,15 +75,22 @@ export async function planVpc(ctx: Context, key: string, block: number | null, r
   }
   allowance(ctx, "vpc");
   check(!(await peers(ctx, "vpc")).length, "This region already has a managed VPC.");
-  const cidr = "10.89." + block + ".0/24";
+  check(block != null && Number.isInteger(block) && block >= 0 && block <= 255, "Choose a valid subnet block.");
+  const cidr = subnetCidr(block);
   const label = resourceName(key);
+  const meta = { cidr, ...(options?.label && { name: options.label }), ...(options?.pool && { pool }) };
   return {
-    kind: "vpc", method: "POST", path: "/vpcs", meta: { cidr },
-    body: { label, region: ctx.server.region, vpc_type: "regular", ipv4: [{ range: cidr }], subnets: [{ label, ipv4: cidr }] },
+    kind: "vpc", method: "POST", path: "/vpcs", meta,
+    body: { label: providerLabel(key, options?.label), region: ctx.server.region, vpc_type: "regular",
+      ipv4: [{ range: options?.pool ? pool : cidr }], subnets: [{ label, ipv4: cidr }] },
     async verify(response) {
       const id = positive(response.id);
-      const net = subnet(response, ctx.server.region, key, cidr);
-      return { reference: String(id), meta: { cidr, subnet: positive(net.id) } };
+      const saved = { ...meta, subnet: positive(objects(response.subnets)[0]?.id) };
+      matchVpc(response, {
+        id: key, owner_id: ctx.server.owner, region: ctx.server.region, kind: "vpc", state: "active",
+        provider_ref: String(id), meta: saved, server_id: ctx.server.id, instance_id: ctx.server.instance, updated_at: "",
+      }, []);
+      return { reference: String(id), meta: saved };
     },
   };
 }
@@ -130,7 +131,7 @@ export function matchesLink(kind: "vlan" | "vpc_link", row: Raw, meta: Raw) {
 }
 
 export async function planLink(ctx: Context, kind: "vlan" | "vpc_link", host: number | null,
-  network?: Item, release?: Selection): Promise<Plan> {
+  network?: Item, release?: Selection, subnetKey?: string): Promise<Plan> {
   const t = await topology(ctx);
   publicRoute(t);
   const previous = release ? owned(ctx, kind, release) : undefined;
@@ -143,11 +144,12 @@ export async function planLink(ctx: Context, kind: "vlan" | "vpc_link", host: nu
     check(network && network.state === "active" && network.owner_id === ctx.server.owner &&
       network.region === ctx.server.region && (!previous || network.id === previous.meta.network),
     "Create a VPC in this region first.");
-    const { net } = await verifyVpc(ctx, network);
+    const target = previous ? { id: positive(previous.meta.subnet) } : { key: subnetKey ?? network.id };
+    const { net } = await verifyVpc(ctx, network, target);
     meta.subnet = positive(net.id);
     meta.network = network.id;
     meta.vpc = positive(Number(network.provider_ref));
-    meta.cidr = network.meta.cidr;
+    meta.cidr = net.ipv4;
     body = t.legacy
       ? { purpose: "vpc", subnet_id: net.id, primary: false }
       : { vpc: { subnet_id: net.id, ipv4: { addresses: [{ address: "auto", primary: true }] } }, default_route: { ipv4: false } };

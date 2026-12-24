@@ -10935,6 +10935,5204 @@
         }
       }
     },
+    "/api/v1/networking/addresses": {
+      "get": {
+        "tags": [
+          "Networking"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List IP addresses",
+        "responses": {
+          "200": {
+            "description": "Owner-scoped inventory.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "machines": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "exclusiveMinimum": true
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "region": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string"
+                              },
+                              "primary": {
+                                "type": "string",
+                                "nullable": true
+                              },
+                              "included": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "resources": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "key": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    },
+                                    "revision": {
+                                      "type": "string"
+                                    },
+                                    "kind": {
+                                      "type": "string"
+                                    },
+                                    "state": {
+                                      "type": "string"
+                                    },
+                                    "address": {
+                                      "type": "string",
+                                      "nullable": true
+                                    }
+                                  },
+                                  "required": [
+                                    "key",
+                                    "revision",
+                                    "kind",
+                                    "state",
+                                    "address"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "region",
+                              "status",
+                              "primary",
+                              "included",
+                              "resources"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "machines"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State or revision changed. Read the resource again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/networking/addresses/{id}": {
+      "get": {
+        "tags": [
+          "Networking"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Inspect IP addresses",
+        "description": "Use the local VM ID to read verified state before a change.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "exclusiveMinimum": true,
+              "description": "Local virtual machine ID"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "exclusiveMinimum": true
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "region": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "primary": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "included": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "resources": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "key": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "revision": {
+                                "type": "string"
+                              },
+                              "kind": {
+                                "type": "string"
+                              },
+                              "state": {
+                                "type": "string"
+                              },
+                              "address": {
+                                "type": "string",
+                                "nullable": true
+                              },
+                              "attached": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "key",
+                              "revision",
+                              "kind",
+                              "state",
+                              "address",
+                              "attached"
+                            ]
+                          }
+                        },
+                        "stopped": {
+                          "type": "boolean"
+                        },
+                        "legacy": {
+                          "type": "boolean"
+                        },
+                        "pending": {
+                          "type": "boolean"
+                        },
+                        "observed_at": {
+                          "type": "string"
+                        },
+                        "prefix": {
+                          "type": "number",
+                          "nullable": true
+                        },
+                        "transfer_used_bytes": {
+                          "type": "number",
+                          "nullable": true
+                        },
+                        "addresses": {
+                          "type": "array",
+                          "nullable": true,
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "address": {
+                                "type": "string"
+                              },
+                              "family": {
+                                "type": "string"
+                              },
+                              "scope": {
+                                "type": "string"
+                              },
+                              "prefix": {
+                                "type": "number",
+                                "nullable": true
+                              },
+                              "gateway": {
+                                "type": "string",
+                                "nullable": true
+                              },
+                              "reverse_dns": {
+                                "type": "string",
+                                "nullable": true
+                              }
+                            },
+                            "required": [
+                              "address",
+                              "family",
+                              "scope",
+                              "prefix",
+                              "gateway",
+                              "reverse_dns"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "region",
+                        "status",
+                        "primary",
+                        "included",
+                        "resources",
+                        "stopped",
+                        "legacy",
+                        "pending",
+                        "observed_at",
+                        "prefix",
+                        "transfer_used_bytes",
+                        "addresses"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State or revision changed. Read the resource again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Networking"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Manage IP addresses",
+        "description": "Confirm the exact server name. Use the returned key and revision for managed products. Moves and sharing require both names and stopped servers with approved allowances in the same region. When a change cannot be confirmed, refresh before retrying. Pending and review records block conflicting updates.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "exclusiveMinimum": true,
+              "description": "Local virtual machine ID"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "allocate"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "private_ipv4",
+                          "public_ipv4"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "release"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "private_ipv4",
+                          "public_ipv4"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision",
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "reserve"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "assign"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "unreserve"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "route_ipv6"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "prefix": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "enum": [
+                              56
+                            ]
+                          },
+                          {
+                            "type": "number",
+                            "enum": [
+                              64
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "prefix"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "remove_ipv6"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "move"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "peer": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "exclusiveMinimum": true,
+                        "maximum": 9007199254740991
+                      },
+                      "peerName": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "public_ipv4",
+                          "reserved_ipv4",
+                          "ipv6_range"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision",
+                      "peer",
+                      "peerName",
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "share"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "peer": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "exclusiveMinimum": true,
+                        "maximum": 9007199254740991
+                      },
+                      "peerName": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision",
+                      "peer",
+                      "peerName"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "unshare"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "reverse_dns"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "address": {
+                        "type": "string",
+                        "format": "ip"
+                      },
+                      "hostname": {
+                        "type": "string",
+                        "nullable": true,
+                        "maxLength": 253,
+                        "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "address",
+                      "hostname"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Change confirmed or preview generated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "confirmed": {
+                          "type": "boolean"
+                        },
+                        "pending": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "confirmed"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State or revision changed. Read the resource again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/networking/networks": {
+      "get": {
+        "tags": [
+          "Networking"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List private networks",
+        "responses": {
+          "200": {
+            "description": "Owner-scoped inventory.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "servers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {}
+                          }
+                        },
+                        "networks": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {}
+                          }
+                        },
+                        "incomplete": {
+                          "type": "boolean"
+                        },
+                        "observedAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "servers",
+                        "networks",
+                        "incomplete",
+                        "observedAt"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State or revision changed. Read the resource again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/networking/networks/{id}": {
+      "get": {
+        "tags": [
+          "Networking"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Inspect private networks",
+        "description": "Use the local VM ID to read verified state before a change.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "exclusiveMinimum": true,
+              "description": "Local virtual machine ID"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "serverId": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "exclusiveMinimum": true
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "region": {
+                          "type": "string"
+                        },
+                        "legacy": {
+                          "type": "boolean"
+                        },
+                        "network": {
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {}
+                        },
+                        "observedAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "serverId",
+                        "name",
+                        "region",
+                        "legacy",
+                        "network",
+                        "observedAt"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State or revision changed. Read the resource again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Networking"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Manage private networks",
+        "description": "Use the current network key and revision. Stop the server before editing VPCs, VLANs or interfaces. When a change cannot be confirmed, refresh before retrying. Pending and review records block conflicting updates.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "exclusiveMinimum": true,
+              "description": "Local virtual machine ID"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "remove"
+                        ]
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "vpc",
+                          "vpc_link",
+                          "vlan"
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "kind",
+                      "key",
+                      "revision",
+                      "name",
+                      "acknowledged"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "preview"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "action"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "upgrade"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "token": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "token"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "create_vpc"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "block": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 255
+                      },
+                      "label": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,30}[A-Za-z0-9]$"
+                      },
+                      "pool": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "block"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "expand_vpc"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "rename_vpc"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "label": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,30}[A-Za-z0-9]$"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision",
+                      "label"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "add_subnet"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "block": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 255
+                      },
+                      "label": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,30}[A-Za-z0-9]$"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision",
+                      "block",
+                      "label"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "rename_subnet"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "subnet": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "label": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,30}[A-Za-z0-9]$"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision",
+                      "subnet",
+                      "label"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "remove_subnet"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "subnet": {
+                        "type": "string",
+                        "format": "uuid"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision",
+                      "subnet"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "attach_vpc"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "subnet": {
+                        "type": "string",
+                        "format": "uuid"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "attach_vlan"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "host": {
+                        "type": "integer",
+                        "minimum": 2,
+                        "maximum": 253
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "host"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "set_vpc_address"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "host": {
+                        "type": "integer",
+                        "minimum": 2,
+                        "maximum": 253
+                      },
+                      "current": {
+                        "type": "string",
+                        "format": "ip"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision",
+                      "host",
+                      "current"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "order_private"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "first": {
+                        "type": "string",
+                        "enum": [
+                          "vpc",
+                          "vlan"
+                        ]
+                      },
+                      "vlanKey": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "vlanRevision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision",
+                      "first",
+                      "vlanKey",
+                      "vlanRevision"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "prefer_public"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Change confirmed or preview generated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "confirmed": {
+                              "type": "boolean"
+                            },
+                            "pending": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "confirmed"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "token": {
+                              "type": "string"
+                            },
+                            "ip": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "token",
+                            "ip"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State or revision changed. Read the resource again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/networking/firewalls": {
+      "get": {
+        "tags": [
+          "Networking"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List firewalls",
+        "responses": {
+          "200": {
+            "description": "Owner-scoped inventory.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "machines": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "exclusiveMinimum": true
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "region": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string"
+                              },
+                              "included": {
+                                "type": "boolean"
+                              },
+                              "policy": {
+                                "type": "object",
+                                "nullable": true,
+                                "properties": {
+                                  "key": {
+                                    "type": "string",
+                                    "format": "uuid"
+                                  },
+                                  "revision": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "version": {
+                                    "type": "number",
+                                    "nullable": true
+                                  },
+                                  "state": {
+                                    "type": "string"
+                                  },
+                                  "enabled": {
+                                    "type": "boolean"
+                                  },
+                                  "inbound": {
+                                    "type": "number"
+                                  },
+                                  "outbound": {
+                                    "type": "number"
+                                  },
+                                  "target": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "revision",
+                                  "name",
+                                  "version",
+                                  "state",
+                                  "enabled",
+                                  "inbound",
+                                  "outbound",
+                                  "target"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "region",
+                              "status",
+                              "included",
+                              "policy"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "machines"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State or revision changed. Read the resource again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/networking/firewalls/{id}": {
+      "get": {
+        "tags": [
+          "Networking"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Inspect firewalls",
+        "description": "Use the local VM ID to read verified state before a change.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "exclusiveMinimum": true,
+              "description": "Local virtual machine ID"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "machine": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "exclusiveMinimum": true
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "region": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "string"
+                            },
+                            "included": {
+                              "type": "boolean"
+                            },
+                            "policy": {
+                              "type": "object",
+                              "nullable": true,
+                              "properties": {
+                                "key": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "revision": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "version": {
+                                  "type": "number",
+                                  "nullable": true
+                                },
+                                "state": {
+                                  "type": "string"
+                                },
+                                "enabled": {
+                                  "type": "boolean"
+                                },
+                                "inbound": {
+                                  "type": "number"
+                                },
+                                "outbound": {
+                                  "type": "number"
+                                },
+                                "target": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "key",
+                                "revision",
+                                "name",
+                                "version",
+                                "state",
+                                "enabled",
+                                "inbound",
+                                "outbound",
+                                "target"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name",
+                            "region",
+                            "status",
+                            "included",
+                            "policy"
+                          ]
+                        },
+                        "policy": {
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "minLength": 3,
+                              "maxLength": 32,
+                              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9 ._-]*$"
+                            },
+                            "inbound_policy": {
+                              "type": "string",
+                              "enum": [
+                                "ACCEPT",
+                                "DROP"
+                              ]
+                            },
+                            "outbound_policy": {
+                              "type": "string",
+                              "enum": [
+                                "ACCEPT",
+                                "DROP"
+                              ]
+                            },
+                            "inbound": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 3,
+                                    "maxLength": 32,
+                                    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9 ._-]*$"
+                                  },
+                                  "action": {
+                                    "type": "string",
+                                    "enum": [
+                                      "ACCEPT",
+                                      "DROP"
+                                    ]
+                                  },
+                                  "protocol": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "enum": [
+                                          "TCP",
+                                          "UDP",
+                                          "ICMP",
+                                          "IPENCAP",
+                                          "SCTP",
+                                          "ALL"
+                                        ]
+                                      },
+                                      {
+                                        "type": "string",
+                                        "pattern": "^(0|[1-9]\\d?|1\\d\\d|2[0-4]\\d|25[0-5])$"
+                                      }
+                                    ]
+                                  },
+                                  "ports": {
+                                    "type": "string",
+                                    "maxLength": 120
+                                  },
+                                  "networks": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "maxLength": 55
+                                    },
+                                    "minItems": 1,
+                                    "maxItems": 255
+                                  },
+                                  "description": {
+                                    "type": "string",
+                                    "maxLength": 100
+                                  }
+                                },
+                                "required": [
+                                  "label",
+                                  "action",
+                                  "protocol",
+                                  "ports",
+                                  "networks"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "maxItems": 24
+                            },
+                            "outbound": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "label": {
+                                    "type": "string",
+                                    "minLength": 3,
+                                    "maxLength": 32,
+                                    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9 ._-]*$"
+                                  },
+                                  "action": {
+                                    "type": "string",
+                                    "enum": [
+                                      "ACCEPT",
+                                      "DROP"
+                                    ]
+                                  },
+                                  "protocol": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "enum": [
+                                          "TCP",
+                                          "UDP",
+                                          "ICMP",
+                                          "IPENCAP",
+                                          "SCTP",
+                                          "ALL"
+                                        ]
+                                      },
+                                      {
+                                        "type": "string",
+                                        "pattern": "^(0|[1-9]\\d?|1\\d\\d|2[0-4]\\d|25[0-5])$"
+                                      }
+                                    ]
+                                  },
+                                  "ports": {
+                                    "type": "string",
+                                    "maxLength": 120
+                                  },
+                                  "networks": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "maxLength": 55
+                                    },
+                                    "minItems": 1,
+                                    "maxItems": 255
+                                  },
+                                  "description": {
+                                    "type": "string",
+                                    "maxLength": 100
+                                  }
+                                },
+                                "required": [
+                                  "label",
+                                  "action",
+                                  "protocol",
+                                  "ports",
+                                  "networks"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "maxItems": 24
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "inbound_policy",
+                            "outbound_policy",
+                            "inbound",
+                            "outbound"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "capabilities": {
+                          "type": "object",
+                          "properties": {}
+                        },
+                        "history": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "version": {
+                                "type": "number"
+                              },
+                              "updated": {
+                                "type": "string"
+                              },
+                              "policy": {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 3,
+                                    "maxLength": 32,
+                                    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9 ._-]*$"
+                                  },
+                                  "inbound_policy": {
+                                    "type": "string",
+                                    "enum": [
+                                      "ACCEPT",
+                                      "DROP"
+                                    ]
+                                  },
+                                  "outbound_policy": {
+                                    "type": "string",
+                                    "enum": [
+                                      "ACCEPT",
+                                      "DROP"
+                                    ]
+                                  },
+                                  "inbound": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "label": {
+                                          "type": "string",
+                                          "minLength": 3,
+                                          "maxLength": 32,
+                                          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9 ._-]*$"
+                                        },
+                                        "action": {
+                                          "type": "string",
+                                          "enum": [
+                                            "ACCEPT",
+                                            "DROP"
+                                          ]
+                                        },
+                                        "protocol": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string",
+                                              "enum": [
+                                                "TCP",
+                                                "UDP",
+                                                "ICMP",
+                                                "IPENCAP",
+                                                "SCTP",
+                                                "ALL"
+                                              ]
+                                            },
+                                            {
+                                              "type": "string",
+                                              "pattern": "^(0|[1-9]\\d?|1\\d\\d|2[0-4]\\d|25[0-5])$"
+                                            }
+                                          ]
+                                        },
+                                        "ports": {
+                                          "type": "string",
+                                          "maxLength": 120
+                                        },
+                                        "networks": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string",
+                                            "maxLength": 55
+                                          },
+                                          "minItems": 1,
+                                          "maxItems": 255
+                                        },
+                                        "description": {
+                                          "type": "string",
+                                          "maxLength": 100
+                                        }
+                                      },
+                                      "required": [
+                                        "label",
+                                        "action",
+                                        "protocol",
+                                        "ports",
+                                        "networks"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "maxItems": 24
+                                  },
+                                  "outbound": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "label": {
+                                          "type": "string",
+                                          "minLength": 3,
+                                          "maxLength": 32,
+                                          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9 ._-]*$"
+                                        },
+                                        "action": {
+                                          "type": "string",
+                                          "enum": [
+                                            "ACCEPT",
+                                            "DROP"
+                                          ]
+                                        },
+                                        "protocol": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string",
+                                              "enum": [
+                                                "TCP",
+                                                "UDP",
+                                                "ICMP",
+                                                "IPENCAP",
+                                                "SCTP",
+                                                "ALL"
+                                              ]
+                                            },
+                                            {
+                                              "type": "string",
+                                              "pattern": "^(0|[1-9]\\d?|1\\d\\d|2[0-4]\\d|25[0-5])$"
+                                            }
+                                          ]
+                                        },
+                                        "ports": {
+                                          "type": "string",
+                                          "maxLength": 120
+                                        },
+                                        "networks": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string",
+                                            "maxLength": 55
+                                          },
+                                          "minItems": 1,
+                                          "maxItems": 255
+                                        },
+                                        "description": {
+                                          "type": "string",
+                                          "maxLength": 100
+                                        }
+                                      },
+                                      "required": [
+                                        "label",
+                                        "action",
+                                        "protocol",
+                                        "ports",
+                                        "networks"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "maxItems": 24
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "inbound_policy",
+                                  "outbound_policy",
+                                  "inbound",
+                                  "outbound"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "version",
+                              "updated",
+                              "policy"
+                            ]
+                          }
+                        },
+                        "verified": {
+                          "type": "boolean"
+                        },
+                        "stopped": {
+                          "type": "boolean"
+                        },
+                        "restore": {
+                          "type": "boolean"
+                        },
+                        "target": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "blocked": {
+                          "type": "string",
+                          "nullable": true
+                        }
+                      },
+                      "required": [
+                        "machine",
+                        "policy",
+                        "capabilities",
+                        "history",
+                        "verified",
+                        "stopped",
+                        "restore",
+                        "target",
+                        "blocked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State or revision changed. Read the resource again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Networking"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Manage firewalls",
+        "description": "Use the server name and policy revision. Management access and recovery rules are preserved by the platform. When a change cannot be confirmed, refresh before retrying. Pending and review records block conflicting updates.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "exclusiveMinimum": true,
+              "description": "Local virtual machine ID"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "create"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "policy": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "minLength": 3,
+                            "maxLength": 32,
+                            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9 ._-]*$"
+                          },
+                          "inbound_policy": {
+                            "type": "string",
+                            "enum": [
+                              "ACCEPT",
+                              "DROP"
+                            ]
+                          },
+                          "outbound_policy": {
+                            "type": "string",
+                            "enum": [
+                              "ACCEPT",
+                              "DROP"
+                            ]
+                          },
+                          "inbound": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "label": {
+                                  "type": "string",
+                                  "minLength": 3,
+                                  "maxLength": 32,
+                                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9 ._-]*$"
+                                },
+                                "action": {
+                                  "type": "string",
+                                  "enum": [
+                                    "ACCEPT",
+                                    "DROP"
+                                  ]
+                                },
+                                "protocol": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "TCP",
+                                        "UDP",
+                                        "ICMP",
+                                        "IPENCAP",
+                                        "SCTP",
+                                        "ALL"
+                                      ]
+                                    },
+                                    {
+                                      "type": "string",
+                                      "pattern": "^(0|[1-9]\\d?|1\\d\\d|2[0-4]\\d|25[0-5])$"
+                                    }
+                                  ]
+                                },
+                                "ports": {
+                                  "type": "string",
+                                  "maxLength": 120
+                                },
+                                "networks": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "maxLength": 55
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 255
+                                },
+                                "description": {
+                                  "type": "string",
+                                  "maxLength": 100
+                                }
+                              },
+                              "required": [
+                                "label",
+                                "action",
+                                "protocol",
+                                "ports",
+                                "networks"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "maxItems": 24
+                          },
+                          "outbound": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "label": {
+                                  "type": "string",
+                                  "minLength": 3,
+                                  "maxLength": 32,
+                                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9 ._-]*$"
+                                },
+                                "action": {
+                                  "type": "string",
+                                  "enum": [
+                                    "ACCEPT",
+                                    "DROP"
+                                  ]
+                                },
+                                "protocol": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "TCP",
+                                        "UDP",
+                                        "ICMP",
+                                        "IPENCAP",
+                                        "SCTP",
+                                        "ALL"
+                                      ]
+                                    },
+                                    {
+                                      "type": "string",
+                                      "pattern": "^(0|[1-9]\\d?|1\\d\\d|2[0-4]\\d|25[0-5])$"
+                                    }
+                                  ]
+                                },
+                                "ports": {
+                                  "type": "string",
+                                  "maxLength": 120
+                                },
+                                "networks": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "maxLength": 55
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 255
+                                },
+                                "description": {
+                                  "type": "string",
+                                  "maxLength": 100
+                                }
+                              },
+                              "required": [
+                                "label",
+                                "action",
+                                "protocol",
+                                "ports",
+                                "networks"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "maxItems": 24
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "inbound_policy",
+                          "outbound_policy",
+                          "inbound",
+                          "outbound"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "policy"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "update"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "policy": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string",
+                            "minLength": 3,
+                            "maxLength": 32,
+                            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9 ._-]*$"
+                          },
+                          "inbound_policy": {
+                            "type": "string",
+                            "enum": [
+                              "ACCEPT",
+                              "DROP"
+                            ]
+                          },
+                          "outbound_policy": {
+                            "type": "string",
+                            "enum": [
+                              "ACCEPT",
+                              "DROP"
+                            ]
+                          },
+                          "inbound": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "label": {
+                                  "type": "string",
+                                  "minLength": 3,
+                                  "maxLength": 32,
+                                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9 ._-]*$"
+                                },
+                                "action": {
+                                  "type": "string",
+                                  "enum": [
+                                    "ACCEPT",
+                                    "DROP"
+                                  ]
+                                },
+                                "protocol": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "TCP",
+                                        "UDP",
+                                        "ICMP",
+                                        "IPENCAP",
+                                        "SCTP",
+                                        "ALL"
+                                      ]
+                                    },
+                                    {
+                                      "type": "string",
+                                      "pattern": "^(0|[1-9]\\d?|1\\d\\d|2[0-4]\\d|25[0-5])$"
+                                    }
+                                  ]
+                                },
+                                "ports": {
+                                  "type": "string",
+                                  "maxLength": 120
+                                },
+                                "networks": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "maxLength": 55
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 255
+                                },
+                                "description": {
+                                  "type": "string",
+                                  "maxLength": 100
+                                }
+                              },
+                              "required": [
+                                "label",
+                                "action",
+                                "protocol",
+                                "ports",
+                                "networks"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "maxItems": 24
+                          },
+                          "outbound": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "label": {
+                                  "type": "string",
+                                  "minLength": 3,
+                                  "maxLength": 32,
+                                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9 ._-]*$"
+                                },
+                                "action": {
+                                  "type": "string",
+                                  "enum": [
+                                    "ACCEPT",
+                                    "DROP"
+                                  ]
+                                },
+                                "protocol": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "TCP",
+                                        "UDP",
+                                        "ICMP",
+                                        "IPENCAP",
+                                        "SCTP",
+                                        "ALL"
+                                      ]
+                                    },
+                                    {
+                                      "type": "string",
+                                      "pattern": "^(0|[1-9]\\d?|1\\d\\d|2[0-4]\\d|25[0-5])$"
+                                    }
+                                  ]
+                                },
+                                "ports": {
+                                  "type": "string",
+                                  "maxLength": 120
+                                },
+                                "networks": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "maxLength": 55
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 255
+                                },
+                                "description": {
+                                  "type": "string",
+                                  "maxLength": 100
+                                }
+                              },
+                              "required": [
+                                "label",
+                                "action",
+                                "protocol",
+                                "ports",
+                                "networks"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "maxItems": 24
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "inbound_policy",
+                          "outbound_policy",
+                          "inbound",
+                          "outbound"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision",
+                      "policy"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "rollback"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "version": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "exclusiveMinimum": true,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision",
+                      "version"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "enable"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "disable"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "delete"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "reapply"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "restore"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Change confirmed or preview generated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "confirmed": {
+                          "type": "boolean"
+                        },
+                        "pending": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "confirmed"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Provider verification pending",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "confirmed": {
+                          "type": "boolean"
+                        },
+                        "pending": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "confirmed"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State or revision changed. Read the resource again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/networking/load-balancers": {
+      "get": {
+        "tags": [
+          "Networking"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List load balancers",
+        "responses": {
+          "200": {
+            "description": "Owner-scoped inventory.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "region": {
+                                "type": "string"
+                              },
+                              "revision": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "state": {
+                                "type": "string"
+                              },
+                              "created_at": {
+                                "type": "string"
+                              },
+                              "client_conn_throttle": {
+                                "type": "number"
+                              },
+                              "listener_count": {
+                                "type": "number"
+                              },
+                              "backend_count": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "label",
+                              "region",
+                              "revision",
+                              "state",
+                              "created_at",
+                              "client_conn_throttle",
+                              "listener_count",
+                              "backend_count"
+                            ]
+                          }
+                        },
+                        "allowances": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "region": {
+                                "type": "string"
+                              },
+                              "max_balancers": {
+                                "type": "number"
+                              },
+                              "used": {
+                                "type": "number"
+                              },
+                              "available": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "region",
+                              "max_balancers",
+                              "used",
+                              "available"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "allowances"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State or revision changed. Read the resource again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Networking"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Create a load balancer",
+        "description": "Requires a funded allowance and capacity in the selected region.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 48,
+                    "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._ -]+[a-zA-Z0-9]$"
+                  },
+                  "region": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9-]{2,48}$"
+                  },
+                  "client_conn_throttle": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 20
+                  },
+                  "confirm": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                },
+                "required": [
+                  "label",
+                  "region",
+                  "client_conn_throttle",
+                  "confirm"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "balancer": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "label": {
+                              "type": "string"
+                            },
+                            "region": {
+                              "type": "string"
+                            },
+                            "revision": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "state": {
+                              "type": "string"
+                            },
+                            "created_at": {
+                              "type": "string"
+                            },
+                            "client_conn_throttle": {
+                              "type": "number"
+                            },
+                            "listener_count": {
+                              "type": "number"
+                            },
+                            "backend_count": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "label",
+                            "region",
+                            "revision",
+                            "state",
+                            "created_at",
+                            "client_conn_throttle",
+                            "listener_count",
+                            "backend_count"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "balancer"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State or revision changed. Read the resource again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/networking/load-balancers/{id}": {
+      "get": {
+        "tags": [
+          "Networking"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Inspect load balancers",
+        "description": "Use the local load balancer UUID. Set view=metrics for recent samples.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "metrics"
+              ]
+            },
+            "required": false,
+            "name": "view",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "balancer": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "label": {
+                                  "type": "string"
+                                },
+                                "region": {
+                                  "type": "string"
+                                },
+                                "revision": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "state": {
+                                  "type": "string"
+                                },
+                                "created_at": {
+                                  "type": "string"
+                                },
+                                "client_conn_throttle": {
+                                  "type": "number"
+                                },
+                                "listener_count": {
+                                  "type": "number"
+                                },
+                                "backend_count": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "label",
+                                "region",
+                                "revision",
+                                "state",
+                                "created_at",
+                                "client_conn_throttle",
+                                "listener_count",
+                                "backend_count"
+                              ]
+                            },
+                            "frontend": {
+                              "type": "object",
+                              "nullable": true,
+                              "properties": {}
+                            },
+                            "listeners": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {}
+                              }
+                            },
+                            "candidates": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {}
+                              }
+                            },
+                            "observed_at": {
+                              "type": "string",
+                              "nullable": true
+                            }
+                          },
+                          "required": [
+                            "balancer",
+                            "frontend",
+                            "listeners",
+                            "candidates",
+                            "observed_at"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "connections": {
+                              "type": "array",
+                              "items": {
+                                "type": "array",
+                                "items": {
+                                  "type": "number"
+                                }
+                              }
+                            },
+                            "inbound": {
+                              "type": "array",
+                              "items": {
+                                "type": "array",
+                                "items": {
+                                  "type": "number"
+                                }
+                              }
+                            },
+                            "outbound": {
+                              "type": "array",
+                              "items": {
+                                "type": "array",
+                                "items": {
+                                  "type": "number"
+                                }
+                              }
+                            }
+                          },
+                          "required": [
+                            "connections",
+                            "inbound",
+                            "outbound"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State or revision changed. Read the resource again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Networking"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Manage load balancers",
+        "description": "Send the latest revision and explicit confirmation. TLS certificate and private key inputs are write-only. Backend IDs refer to managed same-region VMs. When a change cannot be confirmed, refresh before retrying. Pending and review records block conflicting updates.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "confirm": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "revision": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "update"
+                        ]
+                      },
+                      "label": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 48,
+                        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._ -]+[a-zA-Z0-9]$"
+                      },
+                      "client_conn_throttle": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 20
+                      }
+                    },
+                    "required": [
+                      "confirm",
+                      "revision",
+                      "action",
+                      "label",
+                      "client_conn_throttle"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "confirm": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "revision": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "delete"
+                        ]
+                      },
+                      "expected_label": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 48
+                      }
+                    },
+                    "required": [
+                      "confirm",
+                      "revision",
+                      "action",
+                      "expected_label"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "confirm": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "revision": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "listener.create"
+                        ]
+                      },
+                      "port": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 65535
+                      },
+                      "protocol": {
+                        "type": "string",
+                        "enum": [
+                          "tcp",
+                          "http",
+                          "https"
+                        ]
+                      },
+                      "algorithm": {
+                        "type": "string",
+                        "enum": [
+                          "roundrobin",
+                          "leastconn",
+                          "source"
+                        ]
+                      },
+                      "stickiness": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "table",
+                          "http_cookie"
+                        ]
+                      },
+                      "check": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "connection",
+                          "http",
+                          "http_body"
+                        ]
+                      },
+                      "check_interval": {
+                        "type": "integer",
+                        "minimum": 2,
+                        "maximum": 3600
+                      },
+                      "check_timeout": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 30
+                      },
+                      "check_attempts": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 30
+                      },
+                      "check_path": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "pattern": "^\\/[a-zA-Z0-9/%?&=.-]*$"
+                      },
+                      "check_body": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255
+                      },
+                      "check_passive": {
+                        "type": "boolean"
+                      },
+                      "ssl_cert": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 65536
+                      },
+                      "ssl_key": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384
+                      }
+                    },
+                    "required": [
+                      "confirm",
+                      "revision",
+                      "action",
+                      "port",
+                      "protocol",
+                      "algorithm",
+                      "stickiness",
+                      "check",
+                      "check_interval",
+                      "check_timeout",
+                      "check_attempts",
+                      "check_passive"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "confirm": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "revision": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "listener_id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "listener.update"
+                        ]
+                      },
+                      "port": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 65535
+                      },
+                      "protocol": {
+                        "type": "string",
+                        "enum": [
+                          "tcp",
+                          "http",
+                          "https"
+                        ]
+                      },
+                      "algorithm": {
+                        "type": "string",
+                        "enum": [
+                          "roundrobin",
+                          "leastconn",
+                          "source"
+                        ]
+                      },
+                      "stickiness": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "table",
+                          "http_cookie"
+                        ]
+                      },
+                      "check": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "connection",
+                          "http",
+                          "http_body"
+                        ]
+                      },
+                      "check_interval": {
+                        "type": "integer",
+                        "minimum": 2,
+                        "maximum": 3600
+                      },
+                      "check_timeout": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 30
+                      },
+                      "check_attempts": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 30
+                      },
+                      "check_path": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "pattern": "^\\/[a-zA-Z0-9/%?&=.-]*$"
+                      },
+                      "check_body": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255
+                      },
+                      "check_passive": {
+                        "type": "boolean"
+                      },
+                      "ssl_cert": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 65536
+                      },
+                      "ssl_key": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384
+                      }
+                    },
+                    "required": [
+                      "confirm",
+                      "revision",
+                      "listener_id",
+                      "action",
+                      "port",
+                      "protocol",
+                      "algorithm",
+                      "stickiness",
+                      "check",
+                      "check_interval",
+                      "check_timeout",
+                      "check_attempts",
+                      "check_passive"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "confirm": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "revision": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "listener_id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "listener.delete"
+                        ]
+                      },
+                      "expected_port": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 65535
+                      }
+                    },
+                    "required": [
+                      "confirm",
+                      "revision",
+                      "listener_id",
+                      "action",
+                      "expected_port"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "confirm": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "revision": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "listener_id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "backend.add"
+                        ]
+                      },
+                      "server_id": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "exclusiveMinimum": true,
+                        "maximum": 9007199254740991
+                      },
+                      "port": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 65535
+                      },
+                      "weight": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 255
+                      },
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "accept",
+                          "reject",
+                          "drain",
+                          "backup"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "confirm",
+                      "revision",
+                      "listener_id",
+                      "action",
+                      "server_id",
+                      "port",
+                      "weight",
+                      "mode"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "confirm": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "revision": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "listener_id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "backend.update"
+                        ]
+                      },
+                      "backend_id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "port": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 65535
+                      },
+                      "weight": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 255
+                      },
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "accept",
+                          "reject",
+                          "drain",
+                          "backup"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "confirm",
+                      "revision",
+                      "listener_id",
+                      "action",
+                      "backend_id",
+                      "port",
+                      "weight",
+                      "mode"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "confirm": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "revision": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "listener_id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "backend.remove"
+                        ]
+                      },
+                      "backend_id": {
+                        "type": "string",
+                        "format": "uuid"
+                      }
+                    },
+                    "required": [
+                      "confirm",
+                      "revision",
+                      "listener_id",
+                      "action",
+                      "backend_id"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Change confirmed or preview generated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "balancer": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "label": {
+                                  "type": "string"
+                                },
+                                "region": {
+                                  "type": "string"
+                                },
+                                "revision": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "state": {
+                                  "type": "string"
+                                },
+                                "created_at": {
+                                  "type": "string"
+                                },
+                                "client_conn_throttle": {
+                                  "type": "number"
+                                },
+                                "listener_count": {
+                                  "type": "number"
+                                },
+                                "backend_count": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "label",
+                                "region",
+                                "revision",
+                                "state",
+                                "created_at",
+                                "client_conn_throttle",
+                                "listener_count",
+                                "backend_count"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "balancer"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "deleted": {
+                              "type": "boolean",
+                              "enum": [
+                                true
+                              ]
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "deleted"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "State or revision changed. Read the resource again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request declined or not confirmed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/compute/instances": {
       "get": {
         "tags": [
@@ -14338,6 +19536,13 @@
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 255
+                      },
+                      "label": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,30}[A-Za-z0-9]$"
+                      },
+                      "pool": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -14345,6 +19550,232 @@
                       "name",
                       "acknowledged",
                       "block"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "expand_vpc"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "rename_vpc"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "label": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,30}[A-Za-z0-9]$"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision",
+                      "label"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "add_subnet"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "block": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 255
+                      },
+                      "label": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,30}[A-Za-z0-9]$"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision",
+                      "block",
+                      "label"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "rename_subnet"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "subnet": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "label": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,30}[A-Za-z0-9]$"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision",
+                      "subnet",
+                      "label"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "enum": [
+                          "remove_subnet"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "acknowledged": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "key": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "revision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 80
+                      },
+                      "subnet": {
+                        "type": "string",
+                        "format": "uuid"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "name",
+                      "acknowledged",
+                      "key",
+                      "revision",
+                      "subnet"
                     ],
                     "additionalProperties": false
                   },
@@ -14376,6 +19807,10 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 80
+                      },
+                      "subnet": {
+                        "type": "string",
+                        "format": "uuid"
                       }
                     },
                     "required": [

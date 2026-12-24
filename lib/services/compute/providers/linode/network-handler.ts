@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { planVpcChange } from "@/lib/services/networking/networks/changes";
+import { alias, block, projectVpc } from "@/lib/services/networking/networks/shape";
 import { createWorkerClient } from "@/lib/supabase/server";
 import { AuditLogService } from "@/lib/audit";
 import { acquireVmMutation, VmLockError } from "@/lib/services/compute/mutation-lock";
@@ -16,8 +18,13 @@ const selection = { key: z.string().uuid(), revision: z.string().min(1).max(80) 
 export const networkChange = z.discriminatedUnion("action", [
   z.object({ action: z.literal("preview") }).strict(),
   z.object({ action: z.literal("upgrade"), ...confirmation, token: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
-  z.object({ action: z.literal("create_vpc"), ...confirmation, block: z.number().int().min(0).max(255) }).strict(),
-  z.object({ action: z.literal("attach_vpc"), ...confirmation, ...selection }).strict(),
+  z.object({ action: z.literal("create_vpc"), ...confirmation, block, label: alias.optional(), pool: z.boolean().optional() }).strict(),
+  z.object({ action: z.literal("expand_vpc"), ...confirmation, ...selection }).strict(),
+  z.object({ action: z.literal("rename_vpc"), ...confirmation, ...selection, label: alias }).strict(),
+  z.object({ action: z.literal("add_subnet"), ...confirmation, ...selection, block, label: alias }).strict(),
+  z.object({ action: z.literal("rename_subnet"), ...confirmation, ...selection, subnet: selection.key, label: alias }).strict(),
+  z.object({ action: z.literal("remove_subnet"), ...confirmation, ...selection, subnet: selection.key }).strict(),
+  z.object({ action: z.literal("attach_vpc"), ...confirmation, ...selection, subnet: selection.key.optional() }).strict(),
   z.object({ action: z.literal("attach_vlan"), ...confirmation, host: z.number().int().min(2).max(253) }).strict(),
   z.object({ action: z.literal("allocate"), ...confirmation, kind: z.enum(["private_ipv4", "public_ipv4"]) }).strict(),
   z.object({ action: z.literal("add_backend"), ...confirmation }).strict(),
@@ -33,13 +40,13 @@ export const networkChange = z.discriminatedUnion("action", [
   z.object({ action: z.literal("remove"), ...confirmation, kind: product.exclude(["upgrade"]), ...selection }).strict(),
 ]);
 
-async function machine(db: SupabaseClient, serverId: number, owner: string): Promise<Machine> {
+export async function machine(db: SupabaseClient, serverId: number, owner: string): Promise<Machine> {
   const { data: row, error } = await db.from("servers")
-    .select("id,name,provider,linode_id,location,status,ip,customer_delete_started_at")
+    .select("id,name,provider,linode_id,location,status,ip,customer_delete_started_at,billing_end")
     .eq("id", serverId).eq("owner_id", owner).maybeSingle();
   if (error) throw new NetworkError(503, "Cannot verify the server.");
   if (!row) throw new NetworkError(404, "Server not found.");
-  check(row.provider === "linode" && row.location && !row.customer_delete_started_at,
+  check(row.provider === "linode" && row.location && !row.customer_delete_started_at && !row.billing_end,
     "Network changes are unavailable for this server.");
   return { id: serverId, owner, instance: positive(Number(row.linode_id)), region: row.location,
     name: row.name, ip: row.ip, status: row.status };
@@ -52,6 +59,7 @@ export async function networkInventory(ctx: Context) {
   const vpc = networks.find(record => record.state === "active");
   const admin = adminRule(ctx.grants.firewall);
   const backend = approvedBackend(ctx.grants.lb_node);
+  const managedBackend = ctx.items.some(item => item.kind === "lb_node" && item.meta.managed_lb_id != null);
   const groupedVlan = z.string().uuid().safeParse(ctx.grants.vlan?.group).success;
   const firewall = ctx.items.find(r => r.kind === "firewall" && r.state === "active");
   let reapplyReason: string | null = null;
@@ -75,19 +83,22 @@ export async function networkInventory(ctx: Context) {
     active: ctx.vm.status === "offline" && ctx.server.status === "stopped",
     pending: ctx.items.some(row => row.state !== "active"),
     legacy: ctx.vm.interface_generation === "legacy_config",
-    included: Object.keys(ctx.grants).filter(k => k !== "vlan" || groupedVlan),
+    included: Object.keys(ctx.grants).filter(k => product.safeParse(k).success &&
+      (k !== "vlan" || groupedVlan) && (k !== "lb_node" || !managedBackend)),
     managementPort: admin?.port ?? null, backendPort: backend?.port ?? null,
     loadBalancers: balancers ? balancers.length : null,
-    network: vpc ? { key: vpc.id, revision: vpc.updated_at, cidr: String(vpc.meta.cidr) } : null,
-    resources: ctx.items.map(row => {
+    network: vpc ? projectVpc(vpc) : null,
+    resources: ctx.items.flatMap(row => {
+      const kind = product.safeParse(row.kind);
+      if (!kind.success || (kind.data === "lb_node" && managedBackend)) return [];
       const config = row.kind === "firewall" ? firewallConfig.safeParse(row.meta.config) : null;
-      return {
-        key: row.id, kind: row.kind, state: row.state, revision: row.updated_at,
+      return [{
+        key: row.id, kind: kind.data, state: row.state, revision: row.updated_at,
         address: row.kind.endsWith("ipv4") ? row.provider_ref :
           row.kind === "vlan" ? String(row.meta.ip) : row.kind === "lb_node" ? String(row.meta.endpoint) :
           row.kind.startsWith("vpc") ? String(row.meta.cidr) : null,
         rules: config?.success ? config.data : null,
-      };
+      }];
     }),
   };
 }
@@ -98,18 +109,30 @@ async function plan(ctx: Context, key: string, cmd: Exclude<z.infer<typeof netwo
   async function network() {
     const [record] = await peers(ctx, "vpc");
     check(record && record.state === "active", "No active VPC in this region.");
-    if (record.server_id !== ctx.server.id) leases.push(await acquireVmMutation(record.server_id, "network"));
+    if (record.server_id !== ctx.server.id) {
+      leases.push(await acquireVmMutation(record.server_id, "network"));
+      const parent = await machine(ctx.db, record.server_id, ctx.server.owner);
+      check(parent.instance === record.instance_id && parent.region === record.region, "The managing VM changed.");
+    }
     const [fresh] = await peers(ctx, "vpc");
-    check(fresh?.id === record.id && fresh.state === "active", "VPC membership changed.");
+    check(fresh?.id === record.id && fresh.state === "active" && fresh.server_id === record.server_id &&
+      fresh.instance_id === record.instance_id && fresh.updated_at === record.updated_at,
+    "VPC membership changed.");
     return fresh;
   }
   switch (cmd.action) {
     case "upgrade": return planUpgrade(ctx, cmd.token);
-    case "create_vpc": return planVpc(ctx, key, cmd.block);
+    case "create_vpc": return planVpc(ctx, key, cmd.block, undefined, cmd);
+    case "expand_vpc":
+    case "rename_vpc":
+    case "add_subnet":
+    case "rename_subnet":
+    case "remove_subnet":
+      return planVpcChange(ctx, key, cmd);
     case "attach_vpc": {
       const target = await network();
       check(cmd.key === target.id && cmd.revision === target.updated_at, "Refresh to confirm this VPC.");
-      return planLink(ctx, "vpc_link", null, target);
+      return planLink(ctx, "vpc_link", null, target, undefined, cmd.subnet);
     }
     case "attach_vlan": return planLink(ctx, "vlan", cmd.host);
     case "allocate": return planAddress(ctx, cmd.kind);
@@ -135,7 +158,7 @@ async function plan(ctx: Context, key: string, cmd: Exclude<z.infer<typeof netwo
   }
 }
 
-export async function manageNetworks(req: Request, id: number, user: string) {
+export async function manageNetworks(req: Request, id: number, user: string, privateOnly = false) {
   const reply = (data: unknown) => Response.json({ data }, { headers: { "Cache-Control": "private, no-store" } });
   const reject = (message: string, status: number) => Response.json({ message }, { status });
   if (!Number.isSafeInteger(id) || id < 1) return reject("Invalid VM.", 400);
@@ -150,6 +173,11 @@ export async function manageNetworks(req: Request, id: number, user: string) {
     const parsed = networkChange.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return reject("Check the requested changes and confirmation fields.", 400);
     const cmd = parsed.data;
+    if (privateOnly && !(cmd.action === "remove" ? ["vpc", "vpc_link", "vlan"].includes(cmd.kind) :
+      ["preview", "upgrade", "create_vpc", "expand_vpc", "rename_vpc", "add_subnet", "rename_subnet", "remove_subnet",
+        "attach_vpc", "attach_vlan", "set_vpc_address", "order_private", "prefer_public"].includes(cmd.action))) {
+      return reject("Unsupported private network action.", 400);
+    }
     leases.push(cmd.action === "reapply_firewall"
       ? await acquireVmMutation(id, "network.firewall.apply", 180) : await acquireVmMutation(id, "network"));
     const server = await machine(db, id, user);

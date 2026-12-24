@@ -12,6 +12,12 @@ function removable(address: Raw, id: number, isPublic: boolean) {
     typeof address.address === "string" && isIPv4(address.address);
 }
 
+export async function checkNoShares(ctx: Context, itemId: string) {
+  const { data, error } = await ctx.db.from(registry).select("id").eq("kind", "ipv4_share")
+    .eq("meta->>source", itemId).neq("state", "removed").limit(1);
+  check(!error && Array.isArray(data) && data.length === 0, "Remove IP sharing before changing this address.");
+}
+
 export async function planAddress(ctx: Context, kind: "public_ipv4" | "private_ipv4", release?: Selection): Promise<Plan> {
   check(ctx.vm.interface_generation === "legacy_config", "Standalone IPv4 management requires boot-profile networking.");
   const isPublic = kind === "public_ipv4";
@@ -29,6 +35,7 @@ export async function planAddress(ctx: Context, kind: "public_ipv4" | "private_i
       !objects(ipv4.vpc).some(i => i.nat_1_1 === address) && !(await list(ctx.path + "/nodebalancers")).length &&
       !ctx.items.some(row => row.kind === "lb_node"),
     "Only a managed secondary address without NAT, sharing or load balancers can be removed.");
+    if (isPublic) await checkNoShares(ctx, previous.id);
     const detail = await read(path + "/" + address);
     check(detail.address === address && removable(detail, ctx.server.instance, isPublic),
       "The address is no longer directly assigned to this VM. Refresh its IP inventory.");
@@ -70,6 +77,7 @@ export function approvedBackend(input: unknown) {
 // arbitrary accounts, load balancers, ports, endpoints or addresses.
 export async function planBackend(ctx: Context, key: string, release?: Selection): Promise<Plan> {
   const previous = release ? owned(ctx, "lb_node", release) : undefined;
+  check(!previous?.meta.managed_lb_id, "Manage this backend from its load balancer.");
   const config = approvedBackend(previous ? previous.meta : allowance(ctx, "lb_node"));
   const address = ctx.items.find(row => row.kind === "private_ipv4" && row.state === "active")?.provider_ref;
   check(config && address && isIPv4(address), "An approved listener and a managed private IPv4 address are required.");

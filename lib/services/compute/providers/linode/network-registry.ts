@@ -21,7 +21,11 @@ import { LinodeClient } from "@/lib/services/linode/client";
 // history. Preserve IDs and original metadata if restoring the previous state.
 
 export const product = z.enum(["vpc", "vpc_link", "vlan", "private_ipv4", "public_ipv4", "lb_node", "firewall", "upgrade"]);
-export type Product = z.infer<typeof product>;
+// VM commands use product. Extra address products have their own command
+// schema and must never fall through to generic IPv4 deletion.
+export const addressProducts = z.enum(["reserved_ipv4", "ipv6_range", "ipv4_share"]);
+const registryProduct = z.union([product, addressProducts]);
+export type Product = z.infer<typeof registryProduct>;
 export type Raw = Record<string, unknown>;
 export type Machine = { id: number; name: string; owner: string; instance: number; region: string; ip: string; status: string };
 export type Item = {
@@ -91,7 +95,7 @@ export async function context(db: SupabaseClient, server: Machine): Promise<Cont
     item.region === server.region && item.server_id === server.id), "The network inventory needs operator review.");
   const grants: Context["grants"] = {};
   for (const grant of allowances.data) {
-    if (product.safeParse(grant.kind).success) grants[grant.kind as Product] = raw(grant.config);
+    if (registryProduct.safeParse(grant.kind).success) grants[grant.kind as Product] = raw(grant.config);
   }
   return { db, vm, path, server, items, grants };
 }
@@ -147,6 +151,7 @@ export async function execute(ctx: Context, key: string, action: string, plan: P
     const result = await plan.verify(response);
     await mark(plan.remove ? "removed" : "active", {
       provider_ref: result.reference, meta: result.meta ?? plan.meta,
+      ...(previous && previous.kind !== plan.kind && { kind: plan.kind }),
     });
   } catch (e) {
     const status = (e as { status?: number })?.status;

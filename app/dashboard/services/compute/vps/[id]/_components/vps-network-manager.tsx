@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useId, useState } from 'react';
+import Link from 'next/link';
 import { ChevronDown, Plus, RefreshCw, SlidersHorizontal, Trash2 } from 'lucide-react';
 import type { ServerData } from './types';
 import type { NetworkInventory } from '@/lib/services/compute/providers/linode/network-handler';
@@ -196,6 +197,9 @@ function Changes({ server, data, post, busy }: {
   return (
     <>
       <p>Changes use operator-included allowances only. Remove managed attachments before deleting or moving this VM.</p>
+      <Link className="inline-flex text-sky-300 hover:underline" href={'/dashboard/services/firewall/' + server.id}>
+        Manage firewall rules and versions →
+      </Link>
       <p>Associated load balancers · <span className="text-zinc-100">{data.loadBalancers ?? 'Unavailable'}</span></p>
       {data.pending && <p className="text-amber-200">A managed change is pending or requires operator review.</p>}
       {!data.active && <p className="text-amber-200">Stop the server and refresh before changing networking.</p>}
