@@ -1,7 +1,5 @@
-// Admin-triggered Linode catalog sync. Same handler as the cron version
-// (/api/internal/linode/sync) but gated on requireAdmin() instead of
-// CRON_SECRET so authorized users can force a refresh from the dashboard
-// without distributing the cron token.
+// The shared sync writes compute and backup prices from one provider snapshot.
+// Keep the provider and cron credentials server-side.
 
 import { NextRequest } from "next/server";
 
@@ -54,13 +52,14 @@ export async function POST(req: NextRequest) {
         }
 
         return Response.json({ ok: true, summary: report });
-    } catch (e) {
-        const message = e instanceof Error ? e.message : "Sync failed";
-        return Response.json({ ok: false, error: message }, { status: 500 });
+    } catch {
+        return Response.json({ ok: false, error: "Catalog sync failed. Check provider access and refresh the catalog." }, { status: 503 });
     } finally {
         try {
-            const current = await redis.get(LOCK_KEY);
-            if (current === lockToken) await redis.del(LOCK_KEY);
+            await redis.eval(
+                "if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end",
+                [LOCK_KEY], [lockToken],
+            );
         } catch {
             // ignore
         }

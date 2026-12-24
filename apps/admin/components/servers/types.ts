@@ -19,6 +19,12 @@ export type ServerRow = {
   hourly_cost: number | null;
   monthly_cost: number | null;
   created_at: string;
+  billing_start: string | null;
+  billing_end: string | null;
+  backups_enabled: boolean | null;
+  stage: string | null;
+  meter: "unknown" | "active" | "owner mismatch" | "check meter" | "missing" | "inactive";
+  lease: { kind: string; until: string } | "unknown" | null;
 };
 
 export type FleetOverview = {

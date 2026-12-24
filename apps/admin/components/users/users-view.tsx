@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Users as UsersIcon,
   ShieldCheck,
@@ -16,7 +16,7 @@ import {
   UserCog,
   Wallet,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
 import {
   ResponsiveContainer,
   AreaChart,
@@ -40,13 +40,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -74,10 +67,11 @@ type UserRow = {
   avatar: string | null;
   roles: string[] | null;
   suspend: boolean;
-  two_factor_enabled: boolean;
+  two_factor_enabled: boolean | null;
   created_at: string;
   email: string | null;
-  stats: { servers: number; gameServers: number; clusters: number };
+  self: boolean;
+  stats: { servers: number | null; gameServers: number | null; clusters: number | null };
 };
 
 type UsersOverview = {
@@ -91,13 +85,21 @@ type UsersOverview = {
   signupSeries: { week: string; count: number }[];
 };
 
+const selectStyle = "rounded-md border border-input bg-background h-9 px-2.5 text-[13px] text-foreground";
+
+async function copyValue(value: string, label: string) {
+  try {
+    await navigator.clipboard.writeText(value);
+    toast.success(`${label} copied`);
+  } catch { toast.error("Could not copy to the clipboard."); }
+}
+
 const ROLE_OPTIONS = [
   { value: "member", label: "Member" },
   { value: "admin", label: "Admin" },
 ];
 
 export function UsersView() {
-  const router = useRouter();
   const [overview, setOverview] = useState<UsersOverview | null>(null);
   const [rows, setRows] = useState<UserRow[]>([]);
   const [pagination, setPagination] = useState<{
@@ -115,50 +117,72 @@ export function UsersView() {
   const [roleDraft, setRoleDraft] = useState<string[]>([]);
   const confirm = useConfirm();
 
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [factorFilter, setFactorFilter] = useState("all");
+  const [sort, setSort] = useState("newest");
+  const [listError, setListError] = useState(false);
+  const [overviewError, setOverviewError] = useState(false);
+  const request = useRef(0);
+  const overviewRequest = useRef(0);
+  const hasFilters = !!search || roleFilter !== "all" || statusFilter !== "all" || factorFilter !== "all" || sort !== "newest";
+  const reset = () => {
+    setPage(1); setSearch(""); setDebounced(""); setRoleFilter("all");
+    setStatusFilter("all"); setFactorFilter("all"); setSort("newest");
+  };
   useEffect(() => {
-    const t = setTimeout(() => setDebounced(search), 400);
-    return () => clearTimeout(t);
-  }, [search]);
-
-  useEffect(() => {
-    setPage(1);
-  }, [debounced, roleFilter]);
+    if (search.trim() === debounced) return;
+    // Do not scan the auth directory for every fragment as an address is typed.
+    if (search.trim().includes("@") && !search.trim().startsWith("@")) return;
+    const timer = setTimeout(() => { setPage(1); setDebounced(search.trim()); }, 300);
+    return () => clearTimeout(timer);
+  }, [search, debounced]);
 
   const loadOverview = useCallback(async () => {
+    const current = ++overviewRequest.current;
     try {
       const res = await api.get<UsersOverview>("/admin/users/overview");
-      setOverview(res.data);
+      if (!res.data?.totals) throw new Error();
+      if (current === overviewRequest.current) { setOverview(res.data); setOverviewError(false); }
     } catch {
-      /* toasted by interceptor */
+      if (current === overviewRequest.current) { setOverview(null); setOverviewError(true); }
     }
   }, []);
 
   const load = useCallback(async () => {
+    const current = ++request.current;
     setLoading(true);
+    setListError(false);
     try {
       const res = await api.get("/admin/users", {
         params: {
-          page,
-          limit: 25,
-          search: debounced || undefined,
-          role: roleFilter === "admin" || roleFilter === "member" ? roleFilter : undefined,
-          suspended: roleFilter === "suspended" ? "true" : undefined,
+          page, limit: 25, sort, search: debounced || undefined,
+          role: roleFilter === "all" ? undefined : roleFilter,
+          suspended: statusFilter === "all" ? undefined : statusFilter,
+          two_factor: factorFilter === "all" ? undefined : factorFilter,
         },
       });
-      setRows(res.data.data ?? []);
-      setPagination(res.data.pagination ?? null);
+      if (current !== request.current) return;
+      if (!Array.isArray(res.data?.data) || !res.data?.pagination) throw new Error();
+      const lastPage = Math.max(1, res.data.pagination.totalPages);
+      if (page > lastPage) { setPage(lastPage); return; }
+      setRows(res.data.data);
+      setPagination(res.data.pagination);
     } catch {
-      /* toasted by interceptor */
+      if (current === request.current) { setRows([]); setPagination(null); setListError(true); }
     } finally {
-      setLoading(false);
+      if (current === request.current) setLoading(false);
     }
-  }, [page, debounced, roleFilter]);
+  }, [page, debounced, roleFilter, statusFilter, factorFilter, sort]);
 
   useEffect(() => {
-    loadOverview();
+    const sequence = overviewRequest;
+    void loadOverview();
+    return () => { sequence.current++; };
   }, [loadOverview]);
   useEffect(() => {
-    load();
+    const sequence = request;
+    void load();
+    return () => { sequence.current++; };
   }, [load]);
 
   const patchUser = async (
@@ -166,6 +190,7 @@ export function UsersView() {
     payload: { roles?: string[]; suspend?: boolean },
     successMessage: string,
   ) => {
+    const listing = request.current;
     setBusyId(user.id);
     try {
       const res = await api.patch("/admin/users", {
@@ -174,7 +199,7 @@ export function UsersView() {
       });
       if (res.data?.data) {
         toast.success(successMessage);
-        await Promise.all([load(), loadOverview()]);
+        await Promise.all([listing === request.current ? load() : undefined, loadOverview()]);
       }
     } catch {
       /* toasted by interceptor */
@@ -214,9 +239,10 @@ export function UsersView() {
     <div>
       <PageHeader
         title="Users"
-        description="Accounts, roles, suspensions and signup growth."
+        description="Find customer accounts, inspect their virtual machines and review access."
       />
 
+      {overviewError && <p role="alert" className="mb-3 text-sm text-amber-300">Account totals are unavailable. <button className="underline" onClick={loadOverview}>Retry totals</button></p>}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
         <StatCard label="Total users" value={t ? t.users : "—"} icon={UsersIcon} />
         <StatCard label="New (30 days)" value={t ? t.new30d : "—"} icon={UserPlus} />
@@ -239,8 +265,9 @@ export function UsersView() {
         />
       </div>
 
-      <div className="mt-3">
-        <ChartCard title="Signups" subtitle="new accounts per week, last 12 weeks">
+      <details className="mt-3">
+        <summary className="text-xs text-muted-foreground cursor-pointer py-2 hover:text-foreground">Weekly signup activity · 12 weeks</summary>
+        {overview ? <ChartCard title="Signups" subtitle="new accounts per week, last 12 weeks">
           <div className="h-48">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart
@@ -270,51 +297,84 @@ export function UsersView() {
               </AreaChart>
             </ResponsiveContainer>
           </div>
-        </ChartCard>
-      </div>
+        </ChartCard> : <p className="text-xs text-muted-foreground">{overviewError ? "Signup activity unavailable." : "Loading signups…"}</p>}
+      </details>
 
       <div className="mt-3 rounded-xl border border-border bg-card">
-        <div className="flex flex-wrap items-center gap-2 border-b border-border p-3">
-          <div className="relative">
-            <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search username or display name"
-              className="w-72 pl-8"
-            />
+        <div className="border-b border-border p-4 space-y-3">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <h2 className="text-base font-semibold tracking-tight">Account directory</h2>
+            <div className="flex items-center gap-3 text-xs text-muted-foreground" aria-live="polite">
+              {loading ? "Updating…" : pagination && `${pagination.total.toLocaleString()} matching accounts`}
+              <Button variant="outline" size="sm" disabled={loading}
+                onClick={() => { void load(); void loadOverview(); }}>
+                <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />Refresh
+              </Button>
+            </div>
           </div>
-          <Select value={roleFilter} onValueChange={setRoleFilter}>
-            <SelectTrigger className="w-36">
-              <SelectValue placeholder="Role" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All users</SelectItem>
-              <SelectItem value="admin">Admins</SelectItem>
-              <SelectItem value="member">Members</SelectItem>
-              <SelectItem value="suspended">Suspended</SelectItem>
-            </SelectContent>
-          </Select>
-          <div className="ml-auto flex items-center gap-2">
-            {pagination && (
-              <span className="text-xs text-muted-foreground">
-                {pagination.total} user{pagination.total === 1 ? "" : "s"}
-              </span>
-            )}
-            <Button variant="ghost" size="sm" onClick={load} disabled={loading}>
-              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-            </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <form className="min-w-0 flex-auto sm:min-w-64 relative" onSubmit={event => {
+              event.preventDefault();
+              setPage(1);
+              setDebounced(search.trim());
+            }}>
+              <Search className="absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={search} type="search" maxLength={254} autoComplete="off"
+                aria-label="Search users by name, ID or exact email"
+                onChange={e => setSearch(e.target.value)}
+                placeholder="Name, user ID or exact email"
+                className="w-full pl-9 pr-20"
+              />
+              <button type="submit" className="absolute right-1 top-1/2 -translate-y-1/2 rounded-md border border-border bg-muted px-2.5 py-1 text-xs font-medium hover:text-sky-400">
+                Search
+              </button>
+            </form>
+            <select aria-label="Role" className={selectStyle} value={roleFilter}
+              onChange={e => { setPage(1); setRoleFilter(e.target.value); }}>
+              <option value="all">All roles</option>
+              <option value="admin">Admins</option>
+              <option value="member">Members</option>
+            </select>
+            <select aria-label="Account status" className={selectStyle} value={statusFilter}
+              onChange={e => { setPage(1); setStatusFilter(e.target.value); }}>
+              <option value="all">All statuses</option>
+              <option value="false">Active</option>
+              <option value="true">Suspended</option>
+            </select>
+            <select aria-label="Two-factor status" className={selectStyle} value={factorFilter}
+              onChange={e => { setPage(1); setFactorFilter(e.target.value); }}>
+              <option value="all">Any 2FA</option>
+              <option value="true">2FA on</option>
+              <option value="false">2FA off</option>
+            </select>
+            <select aria-label="Sort users" className={selectStyle} value={sort}
+              onChange={e => { setPage(1); setSort(e.target.value); }}>
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="name">Name A–Z</option>
+            </select>
+            {hasFilters && <Button variant="ghost" size="sm" onClick={reset}>Clear filters</Button>}
           </div>
         </div>
+        {search.trim() !== debounced && search.includes("@") && !search.trim().startsWith("@") && (
+          <p role="status" className="px-4 py-2 text-xs text-muted-foreground">Press Search to look up the exact email address. Current results have not changed.</p>
+        )}
+        {listError && (
+          <div role="alert" className="flex flex-wrap gap-3 justify-between items-center p-5 text-sm text-amber-300">
+            Could not load the account directory.
+            <Button size="sm" variant="outline" onClick={load}>Retry</Button>
+          </div>
+        )}
 
-        <div className="overflow-x-auto">
+        {!listError && <div className="overflow-x-auto" aria-busy={loading}>
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>User</TableHead>
                 <TableHead>Email</TableHead>
                 <TableHead>Roles</TableHead>
-                <TableHead>Resources</TableHead>
+                <TableHead>Fleet</TableHead>
                 <TableHead>2FA</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead className="text-right">Joined</TableHead>
@@ -322,14 +382,15 @@ export function UsersView() {
               </TableRow>
             </TableHeader>
             <TableBody>
+              {loading && <TableRow><TableCell colSpan={8} className="py-10 text-center text-muted-foreground">Loading users…</TableCell></TableRow>}
               {!loading && rows.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={8} className="py-12 text-center text-sm text-muted-foreground">
-                    No users match the current filters.
+                    {hasFilters ? <>No users match these filters. <button className="underline" onClick={reset}>Show all users</button></> : "No user profiles yet."}
                   </TableCell>
                 </TableRow>
               )}
-              {rows.map((u) => (
+              {!loading && rows.map((u) => (
                 <TableRow key={u.id} className={busyId === u.id ? "opacity-50" : undefined}>
                   <TableCell>
                     <div className="flex items-center gap-2.5">
@@ -340,9 +401,10 @@ export function UsersView() {
                         </AvatarFallback>
                       </Avatar>
                       <div>
-                        <div className="text-sm font-medium">
-                          {u.display_name || u.username || "—"}
-                        </div>
+                        <Link prefetch={false} href={`/users/${u.id}`}
+                          className="block max-w-60 truncate text-sm font-medium text-sky-400 hover:underline">
+                          {u.display_name || u.username || u.email || u.id}
+                        </Link>
                         {u.username && (
                           <div className="text-xs text-muted-foreground">@{u.username}</div>
                         )}
@@ -350,7 +412,7 @@ export function UsersView() {
                     </div>
                   </TableCell>
                   <TableCell className="max-w-52 truncate text-sm">
-                    {u.email ?? <span className="text-muted-foreground">—</span>}
+                    {u.email ?? <span className="text-muted-foreground">Unavailable</span>}
                   </TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-1">
@@ -369,10 +431,13 @@ export function UsersView() {
                     </div>
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
-                    {u.stats.servers} VMs · {u.stats.gameServers} game · {u.stats.clusters} k8s
+                    <Link prefetch={false} href={`/servers?owner=${u.id}`} className="font-medium text-sky-400 hover:underline">
+                      {u.stats.servers == null ? "View VMs" : `${u.stats.servers} ${u.stats.servers === 1 ? "VM" : "VMs"}`}
+                    </Link>
+                    <div className="mt-1 whitespace-nowrap">{u.stats.gameServers ?? "—"} game · {u.stats.clusters ?? "—"} k8s</div>
                   </TableCell>
                   <TableCell className="text-xs">
-                    {u.two_factor_enabled ? (
+                    {u.two_factor_enabled == null ? "—" : u.two_factor_enabled ? (
                       <span className="text-emerald-400">on</span>
                     ) : (
                       <span className="text-muted-foreground">off</span>
@@ -393,15 +458,15 @@ export function UsersView() {
                   <TableCell>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="sm" className="h-8 w-8 p-0" disabled={busyId === u.id}>
+                        <Button aria-label={`Actions for ${u.username || u.id}`} variant="ghost" size="sm" className="h-8 w-8 p-0" disabled={busyId === u.id}>
                           <MoreHorizontal className="h-4 w-4" />
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        <DropdownMenuItem
-                          onClick={() => router.push(`/users/${u.id}`)}
-                        >
-                          <Wallet className="mr-2 h-4 w-4" /> Billing
+                        <DropdownMenuItem asChild>
+                          <Link prefetch={false} href={`/users/${u.id}`}>
+                            <Wallet className="mr-2 h-4 w-4" /> Account and billing
+                          </Link>
                         </DropdownMenuItem>
                         <DropdownMenuItem
                           onClick={() => {
@@ -411,7 +476,7 @@ export function UsersView() {
                         >
                           <UserCog className="mr-2 h-4 w-4" /> Edit roles
                         </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => toggleSuspend(u)}>
+                        <DropdownMenuItem disabled={u.self} onClick={() => toggleSuspend(u)}>
                           <Ban className="mr-2 h-4 w-4" />
                           {u.suspend ? "Unsuspend" : "Suspend"}
                         </DropdownMenuItem>
@@ -419,8 +484,7 @@ export function UsersView() {
                         {u.email && (
                           <DropdownMenuItem
                             onClick={() => {
-                              navigator.clipboard.writeText(u.email!);
-                              toast.success("Email copied");
+                              void copyValue(u.email!, "Email");
                             }}
                           >
                             <Copy className="mr-2 h-4 w-4" /> Copy email
@@ -428,8 +492,7 @@ export function UsersView() {
                         )}
                         <DropdownMenuItem
                           onClick={() => {
-                            navigator.clipboard.writeText(u.id);
-                            toast.success("User ID copied");
+                            void copyValue(u.id, "User ID");
                           }}
                         >
                           <Copy className="mr-2 h-4 w-4" /> Copy user ID
@@ -441,7 +504,7 @@ export function UsersView() {
               ))}
             </TableBody>
           </Table>
-        </div>
+        </div>}
 
         {pagination && pagination.totalPages > 1 && (
           <div className="flex items-center justify-between border-t border-border p-3">
@@ -449,13 +512,13 @@ export function UsersView() {
               Page {pagination.page} of {pagination.totalPages}
             </span>
             <div className="flex gap-1">
-              <Button variant="outline" size="sm" disabled={page <= 1 || loading} onClick={() => setPage((p) => p - 1)}>
+              <Button variant="outline" size="sm" aria-label="Previous page" disabled={page <= 1 || loading} onClick={() => setPage((p) => p - 1)}>
                 <ChevronLeft className="h-4 w-4" />
               </Button>
               <Button
                 variant="outline"
                 size="sm"
-                disabled={page >= pagination.totalPages || loading}
+                aria-label="Next page" disabled={page >= pagination.totalPages || loading}
                 onClick={() => setPage((p) => p + 1)}
               >
                 <ChevronRight className="h-4 w-4" />
@@ -476,6 +539,7 @@ export function UsersView() {
             {ROLE_OPTIONS.map((role) => (
               <label key={role.value} className="flex items-center gap-2.5 text-sm">
                 <Checkbox
+                  disabled={!!roleDialogUser?.self && role.value === "admin"}
                   checked={roleDraft.includes(role.value)}
                   onCheckedChange={(checked) =>
                     setRoleDraft((prev) =>

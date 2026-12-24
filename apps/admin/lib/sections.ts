@@ -5,6 +5,7 @@ import {
   BadgeDollarSign,
   TicketPercent,
   Server,
+  Network,
   HardDrive,
   Cpu,
   Gamepad2,
@@ -58,6 +59,7 @@ export const ADMIN_SECTIONS: AdminSection[] = [
 
   { title: "Servers", slug: "servers", icon: Server, migrated: true, description: "Customer VMs — fleet, actions, revenue", group: "Compute" },
   { title: "Linode Console", slug: "servers/linode", icon: Cloud, migrated: true, description: "Catalog, pricing, kill-switch", group: "Compute" },
+  { title: "Networking", slug: "servers/networking", icon: Network, migrated: true, description: "VM network resources, allowances and load balancers", group: "Compute" },
   { title: "Hosts", slug: "hosts", icon: HardDrive, migrated: false, description: "Proxmox hypervisors", group: "Compute" },
   { title: "GPU Pods", slug: "gpu", icon: Cpu, migrated: true, description: "RunPod resale — fleet, drift, price books", group: "Compute" },
   { title: "Game", slug: "game", icon: Gamepad2, migrated: false, description: "Game hosting console", group: "Compute" },

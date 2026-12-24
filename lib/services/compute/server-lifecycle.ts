@@ -14,6 +14,7 @@ import { BillingCredits } from "@/lib/billing/credits";
 export interface DestroyServerResult {
   success: boolean;
   alreadyGone?: boolean;
+  cleanupPending?: boolean;
   message?: string;
 }
 
@@ -24,8 +25,7 @@ export interface DestroyServerResult {
  *
  *   1. Stop + delete the Proxmox VM
  *   2. Release its host route / on-demand vMAC (so the IP can be reused)
- *   3. Settle billing — prorate the final partial hour + remove the
- *      active_compute meter row
+ *   3. Record the termination cutoff and close the compute meters.
  *   4. Remove the DB row
  *
  * Auth is the caller's responsibility (the API route checks ownership; the
@@ -41,7 +41,7 @@ export async function destroyServer(serverId: number): Promise<DestroyServerResu
   const supabase = await createWorkerClient();
   const { data: server, error } = await supabase
     .from("servers")
-    .select("id, vmid, node, ip, location, owner_id, status, billing_service_id, provider, linode_id")
+    .select("id, vmid, node, ip, location, owner_id, status, billing_service_id, billing_end, provider, linode_id")
     .eq("id", serverId)
     .maybeSingle();
 
@@ -50,24 +50,20 @@ export async function destroyServer(serverId: number): Promise<DestroyServerResu
 
   const provider = (server.provider as string | null) ?? "proxmox";
 
-  if (provider === "linode") {
+  const alreadyMarked = !!server.billing_end && (server.status === "destroyed" || server.status === "error");
+  if (provider === "linode" && !alreadyMarked) {
     // Linode teardown: delete the instance (404-tolerant — already gone is
     // success). Billing close + row cleanup below are provider-agnostic.
     const linodeId = server.linode_id as number | null;
-    if (linodeId) {
-      try {
-        const { deleteLinodeInstance } = await import(
-          "@/lib/services/compute/providers/linode/lifecycle"
-        );
-        await deleteLinodeInstance(linodeId);
-      } catch (e) {
-        console.error(
-          "[destroyServer] Linode cleanup failed:",
-          e instanceof Error ? e.message : e
-        );
-        // Continue with billing close + DB cleanup even if Linode failed —
-        // the reconcile job reports any instance left behind.
-      }
+    if (!linodeId) return { success: false, message: "Missing provider reference. Reconcile this VM first." };
+    try {
+      const { deleteLinodeInstance } = await import(
+        "@/lib/services/compute/providers/linode/lifecycle"
+      );
+      await deleteLinodeInstance(linodeId);
+    } catch {
+      console.error("[destroyServer] VM deletion unconfirmed", serverId);
+      return { success: false, message: "Unable to confirm deletion. Inventory and billing were retained." };
     }
   }
 
@@ -75,7 +71,7 @@ export async function destroyServer(serverId: number): Promise<DestroyServerResu
   const node = server.node as string | undefined;
   const hostId = server.location as string | undefined;
 
-  if (provider === "proxmox" && vmid && vmid > 0 && node && hostId) {
+  if (!alreadyMarked && provider === "proxmox" && vmid && vmid > 0 && node && hostId) {
     const { data: host } = await supabase
       .from("proxmox_hosts")
       .select(
@@ -150,54 +146,59 @@ export async function destroyServer(serverId: number): Promise<DestroyServerResu
     }
   }
 
-  // Settle billing: prorate the final partial period and remove the meter row.
-  //
-  // Whether this SUCCEEDED decides if the servers row may be hard-deleted
-  // below. The meter in billing.active_compute is keyed by billing_service_id
-  // and has no foreign key back here, so deleting the row after a failed close
-  // strands the meter: it keeps accruing every cron tick with nothing left to
-  // trace it to, and no path that would ever close it. Five such meters were
-  // found running this way, one at $120/hr since June.
-  let billingSettled = false;
-  if (server.billing_service_id && server.owner_id) {
+  // Mark the server nonbillable before closing the meters. Keep the original
+  // cutoff if a retry is only finishing a previous teardown.
+  let marked = alreadyMarked;
+  if (!marked) {
     try {
-      await closeActiveBilling({
-        userId: server.owner_id as string,
-        serviceId: server.billing_service_id as string,
-        serviceType: "compute",
-        closeActive: () =>
-          BillingCredits.closeActiveCompute({ serviceId: server.billing_service_id as string }),
-      });
-      // The v2 meter is closed inside closeActiveBilling, so there is nothing
-      // to do here.
-      billingSettled = true;
-    } catch (billErr) {
-      console.error("[destroyServer] billing close FAILED — keeping the servers row so the meter stays traceable:", billErr);
+      const end = new Date().toISOString();
+      const mark = (status: "destroyed" | "error") => supabase.from("servers")
+        .update({ status, billing_end: end }).eq("id", serverId).select("id").maybeSingle();
+      let saved = await mark("destroyed");
+      if (saved.error?.code === "23514" && saved.error.message.includes("servers_status_check")) {
+        // Original installations allow error but have no destroyed status.
+        saved = await mark("error");
+      }
+      if (saved.error || !saved.data) throw new Error("Missing termination marker");
+      marked = true;
+    } catch {
+      console.error("[destroyServer] Unable to persist billing cutoff", serverId);
     }
-  } else {
-    // Nothing to close against. Safe to drop the row: a meter is keyed by
-    // billing_service_id, so without one there is nothing that could be left
-    // stranded.
-    billingSettled = true;
   }
 
-  await supabase
-    .from("servers")
-    .update({ status: "destroyed", billing_end: new Date().toISOString() })
-    .eq("id", serverId);
+  // The v2 billing path closes by service ID even if the owner was removed.
+  let billingSettled = !server.billing_service_id;
+  if (server.billing_service_id) {
+    try {
+      await closeActiveBilling({
+        userId: server.owner_id ?? "unknown",
+        serviceId: server.billing_service_id,
+        serviceType: "compute",
+        closeActive: () => BillingCredits.closeActiveCompute({ serviceId: server.billing_service_id }),
+      });
+      billingSettled = true;
+    } catch {
+      console.error("[destroyServer] Meter cleanup pending", serverId);
+    }
+  }
 
-  if (!billingSettled) {
-    // The upstream resource is gone and the row is marked destroyed, so it is
-    // out of every customer-facing list and every quota count. Keeping it is
-    // what makes the stranded meter findable and re-closable.
+  if (!marked && !billingSettled) {
     return {
-      success: true,
-      message: "Server deleted; final billing could not be settled and is pending review.",
+      success: false, cleanupPending: true,
+      message: "Provider deletion completed but billing could not be stopped. Review this server immediately.",
+    };
+  }
+  if (!marked || !billingSettled) {
+    return {
+      success: true, cleanupPending: true,
+      message: "Server deleted. Billing records require cleanup. The server reference was retained.",
     };
   }
 
   const { error: deleteErr } = await supabase.from("servers").delete().eq("id", serverId);
-  if (deleteErr) return { success: false, message: deleteErr.message };
-
+  if (deleteErr) return {
+    success: true, cleanupPending: true,
+    message: "Server deleted. The closed record still needs cleanup.",
+  };
   return { success: true };
 }

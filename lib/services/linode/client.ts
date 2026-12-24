@@ -130,24 +130,30 @@ export const LinodeClient = {
         method: "GET" | "POST" | "PUT" | "DELETE",
         path: string,
         body?: unknown,
-        init?: AxiosRequestConfig
+        init?: AxiosRequestConfig & { retry?: boolean }
     ): Promise<T> {
         const url = `${getApiUrl()}${path}`;
-        return withRetry(async () => {
+        // A missing response does not tell us whether a provision, snapshot,
+        // reboot or restore was accepted. Never repeat those POSTs implicitly.
+        const { retry = method !== "POST", headers, ...options } = init ?? {};
+        const send = async () => {
             try {
                 const res = await axios.request<T>({
                     method,
                     url,
                     data: body,
-                    headers: authHeaders(),
                     timeout: DEFAULT_TIMEOUT_MS,
-                    ...init,
+                    ...options,
+                    // Preserve filters while keeping the provider credentials
+                    // and content type controlled by this client.
+                    headers: { ...headers, ...authHeaders() },
                 });
                 return res.data;
             } catch (e) {
                 throw buildError(e);
             }
-        });
+        };
+        return retry ? withRetry(send) : send();
     },
 
     get<T>(path: string, init?: AxiosRequestConfig): Promise<T> {

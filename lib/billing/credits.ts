@@ -166,7 +166,9 @@ export const BillingCredits = {
       .select("hourly_rate, last_billed_at").eq("service_id", params.serviceId).maybeSingle();
     if (error) throw new Error(`Failed to fetch active_compute: ${error.message}`);
     const finalCharge = computeProratedCharge(row);
-    await supabase.schema("billing").from("active_compute").delete().eq("service_id", params.serviceId);
+    const { error: deleteError } = await supabase.schema("billing")
+      .from("active_compute").delete().eq("service_id", params.serviceId);
+    if (deleteError) throw new Error("Unable to close the legacy compute record.");
     return finalCharge;
   },
 

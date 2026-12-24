@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Server,
   CircleCheck,
@@ -9,7 +9,6 @@ import {
   DollarSign,
   TrendingUp,
   RefreshCw,
-  FolderSync,
   ExternalLink,
 } from "lucide-react";
 import {
@@ -24,14 +23,16 @@ import {
   Tooltip,
 } from "recharts";
 import Link from "next/link";
-import { toast } from "sonner";
 import api from "@/lib/axios/axios";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@admin/components/page-header";
 import { StatCard } from "@admin/components/stat-card";
 import { ChartCard, ChartTooltip } from "@admin/components/chart-card";
 import { SERIES, CHROME, STATUS, axisProps } from "@admin/lib/chart-theme";
+import { ProvisionHolds } from "./provision-holds";
 import { ServersTable } from "./servers-table";
+import type { CostReport } from "@admin/lib/compute-costs";
+import { CostPanel } from "./cost-panel";
 import type { FleetOverview } from "./types";
 
 const money = (n: number) =>
@@ -39,55 +40,31 @@ const money = (n: number) =>
 
 export function ServersFleet() {
   const [overview, setOverview] = useState<FleetOverview | null>(null);
-  const [syncing, setSyncing] = useState(false);
-  const [reconciling, setReconciling] = useState(false);
+  const [costs, setCosts] = useState<CostReport | null>(null);
+  const [costLoading, setCostLoading] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
 
-  const loadOverview = useCallback(async () => {
-    try {
-      const res = await api.get<FleetOverview>("/admin/servers/overview");
-      setOverview(res.data);
-    } catch {
-      // axios interceptor already toasts
-    }
-  }, []);
+  useEffect(() => {
+    let active = true;
+    setOverview(null);
+    api.get<FleetOverview>("/admin/servers/overview")
+      .then(res => { if (active) setOverview(res.data ?? null); })
+      .catch(() => { if (active) setOverview(null); });
+    return () => { active = false; };
+  }, [reloadKey]);
 
   useEffect(() => {
-    loadOverview();
-  }, [loadOverview, reloadKey]);
+    let active = true;
+    setCostLoading(true);
+    setCosts(null);
+    api.get<{summary: CostReport}>("/admin/linode/costs")
+      .then(res => { if (active) setCosts(res.data?.summary ?? null); })
+      .catch(() => { if (active) setCosts(null); })
+      .finally(() => { if (active) setCostLoading(false); });
+    return () => { active = false; };
+  }, [reloadKey]);
 
   const refreshAll = () => setReloadKey((k) => k + 1);
-
-  const syncCatalog = async () => {
-    setSyncing(true);
-    try {
-      await api.post("/admin/linode/sync");
-      toast.success("Linode catalog synced");
-      refreshAll();
-    } catch {
-      /* toasted by interceptor */
-    } finally {
-      setSyncing(false);
-    }
-  };
-
-  const reconcile = async () => {
-    setReconciling(true);
-    try {
-      const res = await api.post("/admin/linode/reconcile");
-      const report = res.data?.report ?? res.data ?? {};
-      toast.success(
-        `Reconcile finished${
-          typeof report === "object" ? ` — ${JSON.stringify(report).slice(0, 140)}` : ""
-        }`,
-      );
-      refreshAll();
-    } catch {
-      /* toasted by interceptor */
-    } finally {
-      setReconciling(false);
-    }
-  };
 
   const t = overview?.totals;
 
@@ -95,16 +72,11 @@ export function ServersFleet() {
     <div>
       <PageHeader
         title="Servers"
-        description="Customer VMs across Linode and Proxmox — fleet health, growth, and revenue."
+        description="Manage customer virtual machines across Linode and Proxmox."
         actions={
-          <>
-            <Button variant="outline" size="sm" onClick={reconcile} disabled={reconciling}>
-              <RefreshCw className={`mr-2 h-4 w-4 ${reconciling ? "animate-spin" : ""}`} />
-              Reconcile Linode
-            </Button>
-            <Button variant="outline" size="sm" onClick={syncCatalog} disabled={syncing}>
-              <FolderSync className={`mr-2 h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
-              Sync catalog
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" onClick={refreshAll}>
+              <RefreshCw className="size-4" />Refresh fleet
             </Button>
             <Button asChild size="sm" variant="outline">
               <Link href="/servers/linode">
@@ -112,11 +84,20 @@ export function ServersFleet() {
                 <ExternalLink className="ml-2 h-3.5 w-3.5" />
               </Link>
             </Button>
-          </>
+            <Button asChild size="sm" variant="outline">
+              <Link href="/servers/networking" prefetch={false}>Networking</Link>
+            </Button>
+          </div>
         }
       />
 
-      {/* KPI row */}
+      <ServersTable onChanged={refreshAll} revision={reloadKey} />
+      <ProvisionHolds revision={reloadKey} />
+
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 mt-7 mb-3">
+        <h2 className="font-heading text-base font-semibold">Fleet overview</h2>
+        <span className="text-xs text-muted-foreground">All customers and regions · independent of inventory filters</span>
+      </div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <StatCard label="Total servers" value={t ? t.servers : "—"} icon={Server} />
         <StatCard
@@ -146,20 +127,14 @@ export function ServersFleet() {
           hint="sum of monthly rates, billable servers"
         />
         <StatCard
-          label="Linode margin"
-          value={
-            overview?.margin.marginPct != null
-              ? `${overview.margin.marginPct}%`
-              : "—"
-          }
+          label="Linode margin (est.)"
+          value={costs?.estimated_margin_pct != null ? `${costs.estimated_margin_pct.toFixed(1)}%` : "—"}
           icon={TrendingUp}
-          hint={
-            overview?.margin.listHourly
-              ? `${money(overview.margin.customerHourly)}/h billed vs ${money(overview.margin.listHourly)}/h list`
-              : "no priced Linode servers"
-          }
+          hint={costs ? `${costs.matched} of ${costs.inventory} matched` : costLoading ? "Checking" : "Unavailable"}
         />
       </div>
+
+      <CostPanel costs={costs} loading={costLoading} retry={refreshAll} />
 
       {/* Charts row */}
       <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-3">
@@ -211,10 +186,6 @@ export function ServersFleet() {
         </ChartCard>
       </div>
 
-      {/* Instances table */}
-      <div className="mt-3">
-        <ServersTable onChanged={refreshAll} />
-      </div>
     </div>
   );
 }
@@ -224,7 +195,7 @@ function CompositionBars({ overview }: { overview: FleetOverview | null }) {
   if (!overview || overview.totals.servers === 0) {
     return (
       <div className="flex h-52 items-center justify-center text-sm text-muted-foreground">
-        No servers yet
+        {overview ? "No servers yet" : "Overview unavailable"}
       </div>
     );
   }

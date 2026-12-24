@@ -1,48 +1,24 @@
-// Admin: Linode images — list every synced public image (including inactive
-// and deprecated) and flip the admin is_active switch.
-//
-// GET   → { ok, images: [...] }
-// PATCH { id, is_active } → { ok, image }
-
-import { NextRequest } from "next/server";
-
+import type { NextRequest } from "next/server";
 import { requireAdmin } from "@/lib/supabase/auth";
 import { createServiceClient } from "@/lib/supabase/server";
 import { invalidateLinodeCatalogCache } from "@/lib/pricing/linode-catalog";
 import { AuditLogService } from "@/lib/audit";
+import { privateHeaders, pages, unavailable } from "../catalog";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-    const admin = await requireAdmin();
-    if (!admin.ok) {
-        return Response.json({ ok: false, error: "Forbidden" }, { status: 403 });
-    }
-
-    const supabase = await createServiceClient();
-    const { data, error } = await supabase
-        .from("linode_images")
-        .select("id, label, vendor, size_mb, is_public, deprecated, eol, is_active, synced_at")
-        .order("vendor")
-        .order("label");
-
-    if (error) {
-        return Response.json({ ok: false, error: error.message }, { status: 500 });
-    }
-
-    const images = (data ?? []).map((i) => ({
-        id: i.id as string,
-        label: i.label as string,
-        vendor: (i.vendor as string | null) ?? null,
-        size_mb: Number(i.size_mb ?? 0),
-        is_public: Boolean(i.is_public),
-        deprecated: Boolean(i.deprecated),
-        eol: (i.eol as string | null) ?? null,
-        is_active: Boolean(i.is_active),
-        synced_at: (i.synced_at as string) ?? null,
-    }));
-
-    return Response.json({ ok: true, images });
+  const admin = await requireAdmin();
+  if (!admin.ok) return Response.json({ ok: false, error: "Forbidden" }, { status: 403 });
+  try {
+    const db = await createServiceClient();
+    const images = await pages((a,b) => db.from("linode_images")
+      .select("id,label,vendor,size_mb,deprecated,eol,is_active,synced_at")
+      .eq("is_public", true).order("vendor").order("label").order("id").range(a,b));
+    return Response.json({ ok: true, images }, { headers: privateHeaders });
+  } catch {
+    return unavailable();
+  }
 }
 
 export async function PATCH(req: NextRequest) {
@@ -51,7 +27,7 @@ export async function PATCH(req: NextRequest) {
         return Response.json({ ok: false, error: "Forbidden" }, { status: 403 });
     }
 
-    const body = (await req.json().catch(() => ({}))) as { id?: unknown; is_active?: unknown };
+    const body = ((await req.json().catch(() => null)) ?? {}) as { id?: unknown; is_active?: unknown };
     const id = typeof body.id === "string" ? body.id : "";
     if (!id || typeof body.is_active !== "boolean") {
         return Response.json(
@@ -65,11 +41,12 @@ export async function PATCH(req: NextRequest) {
         .from("linode_images")
         .update({ is_active: body.is_active })
         .eq("id", id)
+        .eq("is_public", true)
         .select("id, label, is_active")
         .maybeSingle();
 
     if (error) {
-        return Response.json({ ok: false, error: error.message }, { status: 500 });
+        return Response.json({ ok: false, error: "Catalog update failed. Refresh and try again." }, { status: 500 });
     }
     if (!data) {
         return Response.json({ ok: false, error: `Image ${id} not found` }, { status: 404 });

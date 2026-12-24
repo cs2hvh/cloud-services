@@ -46,7 +46,7 @@ export interface LinodeRegion {
 export interface LinodeRegionPrice {
     id: string; // region id
     hourly: number;
-    monthly: number;
+    monthly: number | null; // Hourly-only plans, including G8.
 }
 
 export type LinodeTypeClass =
@@ -67,7 +67,7 @@ export interface LinodeType {
     disk: number; // MB
     transfer: number; // GB included
     network_out: number; // Mbps
-    price: { hourly: number; monthly: number };
+    price: { hourly: number; monthly: number | null };
     region_prices?: LinodeRegionPrice[];
     addons?: {
         backups?: {

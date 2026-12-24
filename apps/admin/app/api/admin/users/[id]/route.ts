@@ -1,133 +1,52 @@
-import { createClient, createSSRClient } from "@/lib/supabase/server";
 import { NextResponse } from "next/server";
+import { createServiceClient } from "@/lib/supabase/server";
+import { auditCustomerRead, requireCustomerDataAccess } from "@admin/lib/customer-data";
+import { UUID } from "../directory";
+import { ownedVms } from "../owned-vms";
 
-// Helper function to check if user is admin
-async function checkAdminAuth() {
-  const supabase = await createClient();
-  
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+export const dynamic = "force-dynamic";
 
-  if (!user) {
-    return { authorized: false, user: null };
-  }
-
-  // Get user profile to check roles
-  const { data: profile } = await supabase
-    .from("user_profiles")
-    .select("roles")
-    .eq("id", user.id)
-    .single();
-
-  const isAdmin = profile?.roles?.includes("admin");
-
-  return { authorized: isAdmin, user };
-}
-
-// GET: Get detailed user information
-export async function GET(
-  request: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const { authorized } = await checkAdminAuth();
-
-  if (!authorized) {
-    return NextResponse.json(
-      { error: "Unauthorized - Admin access required" },
-      { status: 403 }
-    );
-  }
-
-  const { id: userId } = await params;
-
-  if (!userId) {
-    return NextResponse.json(
-      { error: "User ID is required" },
-      { status: 400 }
-    );
-  }
-
+export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const admin = await requireCustomerDataAccess();
+  if (!admin.ok) return NextResponse.json({ error: "Admin access required" }, { status: 403 });
+  const { id } = await params;
+  if (!UUID.test(id)) return NextResponse.json({ error: "Invalid account ID" }, { status: 400 });
   try {
-    const supabase = await createSSRClient();
+    const db = await createServiceClient();
+    const { data: profile, error } = await db.from("user_profiles")
+      .select("id, username, display_name, avatar, roles, suspend, two_factor_enabled, created_at")
+      .eq("id", id).maybeSingle();
+    if (error) throw new Error("Profile unavailable");
+    if (!profile) return NextResponse.json({ error: "User not found" }, { status: 404 });
 
-    // Get user profile
-    const { data: profile, error: profileError } = await supabase
-      .from("user_profiles")
-      .select("id, username, display_name, avatar, roles, suspend, created_at")
-      .eq("id", userId)
-      .single();
-
-    if (profileError || !profile) {
-      return NextResponse.json(
-        { error: "User not found" },
-        { status: 404 }
-      );
-    }
-
-    // Get user's auth email
-    const { data: authData } = await supabase.auth.admin.getUserById(userId);
-
-    // Get user's servers
-    const { data: servers } = await supabase
-      .from("servers")
-      .select("id, vmid, hostname, os, status, created_at, location")
-      .eq("owner_id", userId)
-      .order("created_at", { ascending: false });
-
-    // Get user's game servers
-    const { data: gameServers } = await supabase
-      .from("game_servers")
-      .select("id, name, game_type, status, created_at, ip, port")
-      .eq("user_id", userId)
-      .order("created_at", { ascending: false });
-
-    // Get user's clusters
-    const { data: clusters } = await supabase
-      .from("clusters")
-      .select("id, clusterId, clusterName, status, k8sVersion, created_at")
-      .eq("owner_id", userId)
-      .order("created_at", { ascending: false });
-
-    // Get user's projects
-    const { data: projects } = await supabase
-      .from("projects")
-      .select("id, name, description, created_at, is_default")
-      .eq("owner_id", userId)
-      .order("created_at", { ascending: false });
-
-    // Get user's apps
-    const { data: apps } = await supabase
-      .from("platform_apps")
-      .select("id, name, github_url:repository_url, status, created_at")
-      .eq("user_id", userId)
-      .order("created_at", { ascending: false });
-
+    const [auth, fleet, games, clusters, projects, apps] = await Promise.all([
+      db.auth.admin.getUserById(id).catch(() => null),
+      ownedVms(db, id),
+      db.from("game_servers").select("id,name,game_type,status,created_at", { count: "exact" })
+        .eq("user_id", id).order("created_at", { ascending: false }).limit(50),
+      db.from("clusters").select("id,clusterId:cluster_id,clusterName:cluster_name,status,k8sVersion:k8s_version,created_at", { count: "exact" })
+        .eq("owner_id", id).order("created_at", { ascending: false }).limit(50),
+      db.from("projects").select("id,name,created_at,is_default:default_project", { count: "exact" })
+        .eq("owner", id).order("created_at", { ascending: false }).limit(50),
+      db.from("platform_apps").select("id,name,status,created_at", { count: "exact" })
+        .eq("user_id", id).order("created_at", { ascending: false }).limit(50),
+    ]);
+    await auditCustomerRead({
+      admin, serviceType: "billing", subjectId: id, subjectName: profile.username || id,
+      viewed: "User resource summary and VM rates",
+    });
     return NextResponse.json({
-      profile: {
-        ...profile,
-        email: authData?.user?.email || null,
-      },
+      profile: { ...profile, email: auth?.data.user?.email ?? null },
       resources: {
-        servers: servers || [],
-        gameServers: gameServers || [],
-        clusters: clusters || [],
-        projects: projects || [],
-        apps: apps || [],
+        servers: fleet?.machines ?? null, gameServers: games.data, clusters: clusters.data,
+        projects: projects.data, apps: apps.data,
       },
       stats: {
-        totalServers: servers?.length || 0,
-        totalGameServers: gameServers?.length || 0,
-        totalClusters: clusters?.length || 0,
-        totalProjects: projects?.length || 0,
-        totalApps: apps?.length || 0,
+        totalServers: fleet?.count ?? null, totalGameServers: games.count, totalClusters: clusters.count,
+        totalProjects: projects.count, totalApps: apps.count,
       },
-    });
-  } catch (err) {
-    console.error("[Admin API] Unexpected error:", err);
-    return NextResponse.json(
-      { error: "Internal server error" },
-      { status: 500 }
-    );
+    }, { headers: { "Cache-Control": "private, no-store" } });
+  } catch {
+    return NextResponse.json({ error: "Unable to load this account." }, { status: 503 });
   }
 }

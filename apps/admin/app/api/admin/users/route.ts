@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { UUID, countsForPage, resourceCount, emailOwner } from "./directory";
 import { requireAdmin } from "@/lib/supabase/auth";
 import { createServiceClient } from "@/lib/supabase/server";
 
@@ -23,11 +24,20 @@ export async function PATCH(request: Request) {
       suspend?: boolean;
     };
 
-    if (!userId) {
+    if (typeof userId !== "string" || !UUID.test(userId)) {
       return NextResponse.json({ error: "User ID is required" }, { status: 400 });
     }
+    if ((suspend !== undefined && typeof suspend !== "boolean") ||
+        (roles !== undefined && (!Array.isArray(roles) || !roles.length ||
+          roles.some(role => typeof role !== "string"))) ||
+        (roles === undefined && suspend === undefined)) {
+      return NextResponse.json({ error: "Choose a role or account status." }, { status: 400 });
+    }
+    if (userId.toLowerCase() === admin.userId.toLowerCase() && suspend === true) {
+      return NextResponse.json({ error: "Cannot suspend your own account." }, { status: 400 });
+    }
     // Prevent self-demotion
-    if (userId === admin.userId && roles && !roles.includes("admin")) {
+    if (userId.toLowerCase() === admin.userId.toLowerCase() && roles && !roles.includes("admin")) {
       return NextResponse.json(
         { error: "Cannot remove your own admin role" },
         { status: 400 },
@@ -58,119 +68,68 @@ export async function PATCH(request: Request) {
   }
 }
 
-function sanitizeSearchTerm(value: string): string {
-  return value
-    .trim()
-    .replace(/[^a-zA-Z0-9@._\-\s]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-/**
- * Paginated user list. Differs from the main app's GET in one important way:
- * emails come from auth.admin.getUserById per returned row instead of an
- * unpaginated listUsers() call, which silently drops emails past the first
- * 50 users.
- */
+/** Exact email and ID, or a case-insensitive name fragment. */
 export async function GET(request: Request) {
   const admin = await requireAdmin();
-  if (!admin.ok) {
-    return NextResponse.json(
-      { error: "Unauthorized - Admin access required" },
-      { status: 403 },
-    );
-  }
+  if (!admin.ok) return NextResponse.json({ error: "Admin access required" }, { status: 403 });
 
-  const { searchParams } = new URL(request.url);
-  const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10) || 1);
-  const limit = Math.min(
-    100,
-    Math.max(1, parseInt(searchParams.get("limit") || "25", 10) || 25),
-  );
-  const search = sanitizeSearchTerm(searchParams.get("search") || "");
-  const roleFilter = searchParams.get("role") || "";
-  const suspendedOnly = searchParams.get("suspended") === "true";
-
+  const params = new URL(request.url).searchParams;
+  const page = Math.min(1_000_000, Math.max(1, parseInt(params.get("page") || "1", 10) || 1));
+  const limit = Math.min(100, Math.max(1, parseInt(params.get("limit") || "25", 10) || 25));
+  const search = (params.get("search") ?? "").trim().slice(0, 254);
+  const role = params.get("role");
+  const suspended = params.get("suspended");
+  const twoFactor = params.get("two_factor");
+  const sort = params.get("sort");
   const from = (page - 1) * limit;
-  const to = from + limit - 1;
+  const reply = (data: unknown[], total: number) => NextResponse.json({
+    data, pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+  }, { headers: { "Cache-Control": "private, no-store" } });
 
   try {
-    const supabase = await createServiceClient();
-
-    let query = supabase
-      .from("user_profiles")
-      .select(
-        "id, username, display_name, avatar, roles, suspend, two_factor_enabled, created_at",
-        { count: "exact" },
-      );
-
-    if (search) {
-      query = query.or(
-        `username.ilike.%${search}%,display_name.ilike.%${search}%`,
-      );
-    }
-    // roles is an enum[] — an unknown value in contains() errors at PostgREST.
-    if (roleFilter === "admin" || roleFilter === "member") {
-      query = query.contains("roles", [roleFilter]);
-    }
-    if (suspendedOnly) query = query.eq("suspend", true);
-
-    const { data, error, count } = await query
-      .order("created_at", { ascending: false })
-      .range(from, to);
-
-    if (error) {
-      console.error("[Admin Users] list failed:", error.message);
-      return NextResponse.json(
-        { error: "Failed to fetch users" },
-        { status: 500 },
-      );
-    }
-
-    const rows = data ?? [];
-    const userIds = rows.map((u) => u.id);
-
-    const [emails, serverCounts, gameServerCounts, clusterCounts] =
-      await Promise.all([
-        Promise.all(
-          userIds.map(async (id) => {
-            const { data: au } = await supabase.auth.admin.getUserById(id);
-            return [id, au?.user?.email ?? null] as const;
-          }),
-        ),
-        supabase.from("servers").select("owner_id").in("owner_id", userIds),
-        supabase.from("game_servers").select("user_id").in("user_id", userIds),
-        supabase.from("clusters").select("owner_id").in("owner_id", userIds),
-      ]);
-
-    const emailMap = new Map(emails);
-    const enhanced = rows.map((u) => ({
-      ...u,
-      email: emailMap.get(u.id) ?? null,
-      stats: {
-        servers:
-          serverCounts.data?.filter((s) => s.owner_id === u.id).length || 0,
-        gameServers:
-          gameServerCounts.data?.filter((g) => g.user_id === u.id).length || 0,
-        clusters:
-          clusterCounts.data?.filter((c) => c.owner_id === u.id).length || 0,
-      },
-    }));
-
-    return NextResponse.json({
-      data: enhanced,
-      pagination: {
-        page,
-        limit,
-        total: count || 0,
-        totalPages: Math.ceil((count || 0) / limit),
-      },
-    });
-  } catch (err) {
-    console.error("[Admin Users] unexpected error:", err);
-    return NextResponse.json(
-      { error: "Internal server error" },
-      { status: 500 },
+    const db = await createServiceClient();
+    let query = db.from("user_profiles").select(
+      "id, username, display_name, avatar, roles, suspend, two_factor_enabled, created_at",
+      { count: "exact" },
     );
+
+    if (UUID.test(search)) {
+      query = query.eq("id", search);
+    } else if (/^[^\s@]+@[^\s@]+$/.test(search)) {
+      const match = await emailOwner(db, search);
+      if (!match) return reply([], 0);
+      query = query.eq("id", match);
+    } else if (search) {
+      const name = search.replace(/[^\p{L}\p{M}\p{N}._' -]/gu, " ").trim().replaceAll("_", "\\_");
+      if (!name) return reply([], 0);
+      query = query.or(`username.ilike.%${name}%,display_name.ilike.%${name}%`);
+    }
+    if (role === "admin" || role === "member") query = query.contains("roles", [role]);
+    if (suspended === "true" || suspended === "false") query = query.eq("suspend", suspended === "true");
+    if (twoFactor === "true" || twoFactor === "false") query = query.eq("two_factor_enabled", twoFactor === "true");
+    const { data, error, count } = await query
+      .order(sort === "name" ? "display_name" : "created_at", { ascending: sort === "name" || sort === "oldest" })
+      .order("id").range(from, from + limit - 1);
+
+    if (error || !data || count == null) return NextResponse.json({ error: "Unable to load user profiles." }, { status: 503 });
+    const ids = data.map(profile => profile.id);
+    const [emails, vms, games, clusters] = await Promise.all([
+      Promise.all(ids.map(async id => {
+        try {
+          const { data, error } = await db.auth.admin.getUserById(id);
+          return error ? null : data.user?.email ?? null;
+        } catch { return null; }
+      })),
+      countsForPage(db, "servers", ids),
+      countsForPage(db, "game_servers", ids),
+      countsForPage(db, "clusters", ids),
+    ]);
+    return reply(data.map((profile, i) => ({
+      ...profile, email: emails[i], self: profile.id === admin.userId,
+      stats: { servers: resourceCount(vms, profile.id), gameServers: resourceCount(games, profile.id),
+        clusters: resourceCount(clusters, profile.id) },
+    })), count);
+  } catch {
+    return NextResponse.json({ error: "Unable to load the user directory. Retry shortly." }, { status: 503 });
   }
 }

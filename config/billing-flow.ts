@@ -131,6 +131,14 @@ export async function closeActiveBilling({
   serviceType: "database" | "kubernetes" | "objectspace" | "spectrum" | "platform_apps" | "gpu_pod" | "inference_vector" | "compute" | "custom_image";
   closeActive: () => Promise<number>;
 }): Promise<void> {
+  // Compute is settled by the hourly v2 sweep on the application host.
+  // The v1 estimate may cover hours the customer has already paid for.
+  // Close v2 first. Surface either failure so the caller can retain the row.
+  if (serviceType === "compute") {
+    await closeMeter("compute", serviceId);
+    await closeActive();
+    return;
+  }
   const finalCharge = await closeActive();
 
   // Close the v2 meter in the same call that closes the v1 one, for the same

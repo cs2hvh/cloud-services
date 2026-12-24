@@ -34,6 +34,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
+      '@admin': path.resolve(__dirname, './apps/admin'),
       '@': path.resolve(__dirname, './'),
     },
   },
